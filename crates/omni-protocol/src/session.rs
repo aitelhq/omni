@@ -6,7 +6,8 @@ use std::io::{self, Read};
 pub const MAX_HEADER: usize = 4096;
 pub const MAX_PCM: u64 = 1_048_576;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Offer {
     pub version: u16,
     pub encoding: String,
@@ -48,7 +49,11 @@ fn read_json<T: serde::de::DeserializeOwned>(input: &mut impl Read) -> io::Resul
 impl Session {
     /// IDs must come from the server after authorization.
     pub fn accept(input: &mut impl Read, recording_id: &str, stream_id: &str) -> io::Result<Self> {
-        let mut format: Offer = read_json(input)?;
+        let format: Offer = read_json(input)?;
+        Self::negotiate(format, recording_id, stream_id)
+    }
+
+    pub fn negotiate(mut format: Offer, recording_id: &str, stream_id: &str) -> io::Result<Self> {
         if format.version != 1
             || format.encoding != "s16le"
             || !(1..=384000).contains(&format.sample_rate_hz)
@@ -69,8 +74,9 @@ impl Session {
         })
     }
 
-    /// Discard the transport on any error. No cursor changes until the body is complete.
-    pub fn decode(&mut self, input: &mut impl Read) -> io::Result<Frame> {
+    /// Decode one frame without advancing the live cursor. The persistent
+    /// receiver owns gap tracking and sequence conflict detection.
+    pub fn decode_replay(&self, input: &mut impl Read) -> io::Result<Frame> {
         let header: PcmHeader = read_json(input)?;
         header.validate(header.payload_bytes).map_err(invalid)?;
         if header.payload_bytes > self.format.max_payload_bytes {
@@ -83,11 +89,17 @@ impl Session {
         {
             return Err(invalid("stream identity or format changed"));
         }
+        let mut pcm = vec![0; header.payload_bytes as usize];
+        input.read_exact(&mut pcm)?;
+        Ok(Frame { header, pcm })
+    }
+
+    /// Discard the transport on any error. No cursor changes until the body is complete.
+    pub fn decode(&mut self, input: &mut impl Read) -> io::Result<Frame> {
+        let Frame { header, pcm } = self.decode_replay(input)?;
         if header.sequence != self.next_sequence || header.start_sample != self.next_sample {
             return Err(invalid("unexpected sequence or sample offset"));
         }
-        let mut pcm = vec![0; header.payload_bytes as usize];
-        input.read_exact(&mut pcm)?;
         self.next_sequence = header
             .sequence
             .checked_add(1)

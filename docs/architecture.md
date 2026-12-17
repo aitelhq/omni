@@ -1,6 +1,6 @@
 # Omni system architecture
 
-**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The initial workspace implements local startup, SQLite metadata and a standalone PCM decoder. Network ingest, authorization and retention controls remain design targets.
+**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The workspace implements local startup, [authenticated audio ingest](ingest.md), encrypted storage and replay. User sessions, inference and retention controls remain design targets.
 
 A phone should be able to keep recording while a GPU server restarts. Replacing a Korean speech model should leave the original recording and any speaker corrections intact. Adding a camera should require a capture adapter and a processor, with no change to how a user grants access or deletes a recording.
 
@@ -13,11 +13,11 @@ Use a single Cargo workspace. Share protocol types, buffering and recovery logic
 | [omni-protocol](../crates/omni-protocol/src/lib.rs) | Serde wire types and stateless PCM validation, independent of platform APIs | Initial implementation |
 | omni-core | Recording state, time ranges and retry rules | Planned |
 | omni-capture | Audio adapters, local buffering and device uploads | Planned |
-| omni-storage | Media and database interfaces | SQLite metadata and migration v1 |
-| omni-server | Ingest, access policy, queries and job dispatch | Loopback health check and process control |
-| omni-cli | Configuration and process entry points | Local init, server, status and stop |
+| omni-storage | Media and database interfaces | SQLite metadata, SQLCipher capture store and encrypted replay queue |
+| omni-server | Ingest, access policy, queries and job dispatch | Local control and optional TLS WebSocket ingest |
+| omni-cli | Configuration and process entry points | Lifecycle, device grants, backup and restore |
 
-Keep dependencies directed toward the shared types. Capture must never depend on server storage or inherit server credentials. Evaluate CPAL for desktop audio, Tokio and Axum for networking, rustls for TLS and SQLx for storage. These library choices remain open pending target tests.
+Keep dependencies directed toward the shared types. Capture must never depend on server storage or inherit server credentials. The server uses Tokio, Axum, rustls and rusqlite with SQLCipher. Evaluate CPAL for desktop audio.
 
 Use Swift and Kotlin for device permissions and mobile audio sessions. Evaluate UniFFI for calling the shared Rust code. Keep unsafe platform bindings isolated from safe protocol code. Python workers communicate through the versioned job protocol so a worker can run on a separate host. A TypeScript client consumes the server API.
 
@@ -164,9 +164,9 @@ The [session decoder](../crates/omni-protocol/src/session.rs) operates on an ord
 
 ### Local storage and process control
 
-The server holds an exclusive file lock per profile. Status checks that lock and reports the bound address. Stop requests use a local file and require write access to the profile. No network shutdown route is exposed. Remote binds are rejected until TLS and device authentication are available.
+The server holds an exclusive file lock per profile. Status checks that lock and reports the bound address. Stop requests use a local file and require write access to the profile. No network shutdown route is exposed. Remote binds require explicit opt-in and TLS. Only paired native clients can upload.
 
-SQLite migrations run in an immediate transaction using `user_version`. Newer schemas fail closed. Composite keys enforce library ownership. Each sequence identifies one half-open sample range within its stream. SQLite integers are signed 64-bit values. Out-of-range protocol counters fail persistence. This layer stores metadata only.
+SQLite migrations run in an immediate transaction using `user_version`. Newer schemas fail closed. Composite keys enforce library ownership. Each sequence identifies one half-open sample range within its stream. SQLite integers are signed 64-bit values. Out-of-range protocol counters fail persistence. The original metadata schema is separate from the [encrypted capture database](ingest.md#encryption-and-recovery-boundaries). Each device belongs to one library. Capture sessions refer to that device, and each chunk stores PCM and sample bounds together.
 
 ## Replaceable processing
 

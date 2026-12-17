@@ -5,7 +5,7 @@
 Omni is a self-hosted project for finding your way back to a moment through the people, words, and files you remember. It starts with conversations. The same timeline can bring together a recording, a whiteboard photo, and the document you were discussing.
 
 > **Project status**
-> Omni is in early development. The Rust workspace includes a loopback health server, a CLI, SQLite metadata storage and a PCM decoder. Recording, network ingest, user authentication, AI processing and playback are planned.
+> Omni is in early development. The CLI and server support upload-only device grants, TLS WebSocket ingest, encrypted PCM storage and replay. Microphone apps, user sessions, AI processing and playback are planned.
 
 ## Audio capture comes first
 
@@ -29,7 +29,7 @@ The plan is to distribute a standalone Rust server with an embedded web client a
 
 ### Run locally
 
-Build with stable Rust and a native C compiler for bundled SQLite. The resulting executable runs without a separate database, Python or Docker.
+Build with stable Rust, a native C toolchain, Perl and Make for bundled SQLCipher and vendored OpenSSL. On Windows use the MSVC toolchain and a native Perl installation. The resulting executable runs without a separate database, Python or Docker.
 
 ```sh
 cargo build --locked -p omni-cli
@@ -45,7 +45,7 @@ curl http://127.0.0.1:8787/health
 ./target/debug/omni stop
 ```
 
-On Windows use `target\debug\omni.exe`. The default data directory is `~/.omni`. Set `OMNI_HOME` or pass `--home PATH` consistently for all commands to isolate a profile. Use a private, writable local directory. Startup creates missing directories and migrates `data/omni.db`. Change `listen` in `config.json` while stopped to choose a different loopback port. Only the health endpoint is exposed. Keep real recordings and personal data out of this development build.
+On Windows use `target\debug\omni.exe`. The default data directory is `~/.omni`. Set `OMNI_HOME` or pass `--home PATH` consistently for all commands to isolate a profile. Use a private, writable local directory. Startup creates missing directories and migrates `data/omni.db`. Change `listen` in `config.json` while stopped to choose a different loopback port. Only the health endpoint is exposed by default. See [encrypted audio ingest](docs/ingest.md) for device pairing, TLS configuration, backup and recovery. Keep real recordings and personal data out of this development build.
 
 ### Development
 

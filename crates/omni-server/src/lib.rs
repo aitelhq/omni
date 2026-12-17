@@ -1,7 +1,10 @@
-//! Local-only process lifecycle. Administrative control stays on the filesystem.
+//! Optional TLS ingest and local process lifecycle. Administrative control stays on the filesystem.
 #![forbid(unsafe_code)]
+mod ingest;
 use axum::{Router, routing::get};
+use omni_storage::capture::Vault;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -17,6 +20,16 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 #[serde(deny_unknown_fields)]
 struct Config {
     listen: SocketAddr,
+    #[serde(default)]
+    allow_remote: bool,
+    tls: Option<Tls>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tls {
+    certificate: PathBuf,
+    private_key: PathBuf,
 }
 
 fn directory(path: &Path) -> io::Result<()> {
@@ -38,9 +51,9 @@ fn configure(home: &Path) -> Result<Config> {
         Err(e) => return Err(e.into()),
     }
     let config: Config = serde_json::from_reader(File::open(path)?)?;
-    if !config.listen.ip().is_loopback() {
+    if !config.listen.ip().is_loopback() && (!config.allow_remote || config.tls.is_none()) {
         return Err(
-            "Remote listening requires TLS and explicit opt-in. This build supports loopback only."
+            "Remote listening requires TLS and explicit opt-in. Use loopback for local health checks."
                 .into(),
         );
     }
@@ -91,6 +104,59 @@ pub async fn stop(home: &Path) -> Result<()> {
     Err("Server did not stop within five seconds".into())
 }
 
+fn external(home: &Path, path: &Path) -> Result<PathBuf> {
+    let target = if path.exists() {
+        path.canonicalize()?
+    } else {
+        let absolute = std::path::absolute(path)?;
+        absolute
+            .parent()
+            .ok_or("invalid secret path")?
+            .canonicalize()?
+            .join(absolute.file_name().ok_or("missing filename")?)
+    };
+    if target.starts_with(home.canonicalize()?) {
+        return Err("keep secrets outside the profile".into());
+    }
+    Ok(target)
+}
+
+fn key(home: &Path) -> Result<PathBuf> {
+    let file = std::env::var_os("OMNI_KEY_FILE").ok_or("set OMNI_KEY_FILE outside the profile")?;
+    external(home, Path::new(&file))
+}
+
+pub fn keygen(home: &Path, out: &Path) -> Result<()> {
+    directory(home)?;
+    omni_storage::capture::new_key(&external(home, out)?)
+}
+
+fn vault(home: &Path) -> Result<Vault> {
+    Vault::open(&home.join("data/capture.db"), &key(home)?)
+}
+
+pub fn pair(home: &Path, device: &str, library: &str, quota: u64, out: &Path) -> Result<()> {
+    configure(home)?;
+    vault(home)?.pair(device, library, quota, &external(home, out)?)
+}
+
+pub fn revoke(home: &Path, device: &str) -> Result<()> {
+    vault(home)?.revoke(device)
+}
+
+pub fn snapshot(home: &Path, archive: &Path, restore: bool) -> Result<()> {
+    directory(home)?;
+    let _lock = acquire(home)?.ok_or("stop the server before backup or restore")?;
+    directory(&home.join("data"))?;
+    let db = home.join("data/capture.db");
+    let (from, to) = if restore {
+        (archive, db.as_path())
+    } else {
+        (db.as_path(), archive)
+    };
+    omni_storage::capture::snapshot(from, to, &key(home)?, restore)
+}
+
 pub async fn serve(home: &Path) -> Result<()> {
     directory(home)?;
     let _lock = acquire(home)?.ok_or("An Omni server already owns this data directory")?;
@@ -99,10 +165,21 @@ pub async fn serve(home: &Path) -> Result<()> {
         fs::remove_file(&stop)?;
     }
     let config = configure(home)?;
+    let secure = if let Some(tls) = config.tls {
+        let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(
+            tls.certificate,
+            external(home, &tls.private_key)?,
+        )
+        .await?;
+        Some((tls, ingest::router(vault(home)?)))
+    } else {
+        None
+    };
     let listener = TcpListener::bind(config.listen).await?;
     let address = listener.local_addr()?;
     fs::write(home.join("address"), address.to_string())?;
-    println!("Listening on http://{address}");
+    let scheme = if secure.is_some() { "https" } else { "http" };
+    println!("Listening on {scheme}://{address}");
     let app = Router::new().route("/health", get(|| async { "ok\n" }));
     let shutdown = async move {
         tokio::select! {
@@ -114,9 +191,22 @@ pub async fn serve(home: &Path) -> Result<()> {
             } => (),
         }
     };
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    if let Some((tls, upload)) = secure {
+        let handle = axum_server::Handle::new();
+        let signal = handle.clone();
+        tokio::spawn(async move {
+            shutdown.await;
+            signal.graceful_shutdown(Some(Duration::from_secs(2)));
+        });
+        axum_server::from_tcp_rustls(listener.into_std()?, tls)?
+            .handle(handle)
+            .serve(app.merge(upload).into_make_service())
+            .await?;
+    } else {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await?;
+    }
     fs::remove_file(home.join("address"))?;
     if home.join("stop").try_exists()? {
         fs::remove_file(home.join("stop"))?;
@@ -140,6 +230,14 @@ mod tests {
                     .contains("loopback")
             );
         }
+        for invalid in [
+            r#"{"listen":"0.0.0.0:443","allow_remote":true}"#,
+            r#"{"listen":"0.0.0.0:443","tls":{"certificate":"cert","private_key":"key"}}"#,
+        ] {
+            fs::write(&config, invalid)?;
+            assert!(init(dir.path()).is_err());
+        }
+        assert!(keygen(dir.path(), &dir.path().join("inside")).is_err());
         fs::write(&config, r#"{"listen":"[::1]:1234"}"#)?;
         assert_eq!(configure(dir.path())?.listen.port(), 1234);
         Ok(())
