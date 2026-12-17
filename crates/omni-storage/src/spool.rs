@@ -5,6 +5,7 @@ use std::path::Path;
 
 pub struct Spool {
     db: Connection,
+    stream: String,
     limit: u64,
 }
 
@@ -18,7 +19,11 @@ impl Spool {
         if saved != stream {
             return Err("spool belongs to another stream".into());
         }
-        Ok(Self { db, limit })
+        Ok(Self {
+            db,
+            limit,
+            stream: stream.to_owned(),
+        })
     }
 
     /// Queue a complete length-prefixed frame. On overflow the caller must
@@ -43,6 +48,9 @@ impl Spool {
     /// Return the earliest gap first. A requested sequence absent locally
     /// is reported explicitly so the UI can mark an unrecoverable gap.
     pub fn replay(&mut self, ack: &Ack) -> Result<Option<(u64, Vec<u8>)>> {
+        if ack.stream_id != self.stream {
+            return Err("acknowledgement belongs to another stream".into());
+        }
         if let Some(seq) = ack.contiguous {
             self.db.execute("DELETE FROM pending WHERE seq<=?", [seq])?;
         }

@@ -181,8 +181,14 @@ fn tls_replay_revocation_and_backup() {
     let mut ws = open(&token);
     let ack = read(&mut ws);
     assert_eq!(ack["ack"]["missing"], json!([[1, 2]]));
-    let parsed: Ack = serde_json::from_value(ack["ack"].clone()).unwrap();
+    let mut parsed: Ack = serde_json::from_value(ack["ack"].clone()).unwrap();
     let mut queue = spool();
+    let real = std::mem::replace(&mut parsed.stream_id, "wrong".into());
+    assert!(queue.replay(&parsed).is_err());
+    parsed.stream_id = real;
+    let empty = root.join("empty.db");
+    let mut lost = Spool::open(&empty, &local, id.as_str().unwrap(), 1024).unwrap();
+    assert!(lost.replay(&parsed).is_err());
     let (seq, wire) = queue.replay(&parsed).unwrap().unwrap();
     assert_eq!(seq, 1);
     ws.send(Message::Binary(wire.into())).unwrap();

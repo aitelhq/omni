@@ -230,6 +230,14 @@ mod tests {
                     .contains("loopback")
             );
         }
+        for invalid in [
+            r#"{"listen":"0.0.0.0:443","allow_remote":true}"#,
+            r#"{"listen":"0.0.0.0:443","tls":{"certificate":"cert","private_key":"key"}}"#,
+        ] {
+            fs::write(&config, invalid)?;
+            assert!(init(dir.path()).is_err());
+        }
+        assert!(keygen(dir.path(), &dir.path().join("inside")).is_err());
         fs::write(&config, r#"{"listen":"[::1]:1234"}"#)?;
         assert_eq!(configure(dir.path())?.listen.port(), 1234);
         Ok(())

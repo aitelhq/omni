@@ -66,6 +66,7 @@ pub struct Hello {
 
 #[derive(Serialize, Deserialize)]
 pub struct Ack {
+    pub stream_id: String,
     pub highest: Option<u64>,
     pub contiguous: Option<u64>,
     pub missing: Vec<[u64; 2]>,
@@ -278,6 +279,7 @@ fn acknowledge(c: &Connection, stream: &str) -> Result<Ack> {
         )?;
     }
     Ok(Ack {
+        stream_id: stream.to_owned(),
         highest: cursor.checked_sub(1),
         contiguous: frontier.checked_sub(1),
         missing,
