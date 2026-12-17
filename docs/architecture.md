@@ -57,7 +57,7 @@ Use a local directory for media. The standalone profile uses embedded SQLite for
 | Role | Proposed implementation | Distribution target |
 | --- | --- | --- |
 | Server and CLI | Rust, embedded web assets and SQLite | Native archives for Linux, macOS and Windows on x86-64 and ARM64. Optional multi-architecture Linux container |
-| Desktop and edge capture | Rust agent with platform audio adapters | Native packages for the same targets, including Raspberry Pi OS 64-bit on Zero 2 W with a compatible microphone |
+| Desktop and edge capture | Rust agent with platform audio adapters | Native packages for the same targets, with Raspberry Pi OS 64-bit on Zero 2 W as a separate exploratory test |
 | Mobile capture | Swift on iOS and Kotlin on Android | Platform apps sharing the capture protocol and conformance fixtures |
 | Inference | Python reference worker or another compatible executable | Separate versioned CPU, Apple Silicon or NVIDIA packages where supported by the model |
 | Web client | TypeScript compiled to static assets | Served by the server without a Node.js runtime on the host |
@@ -90,9 +90,39 @@ Track build, clean installation, offline startup and hardware verification separ
 
 A library is an access boundary. A recording belongs to one library and contains one or more streams. The server derives the library from an authenticated grant. It rejects conflicting identifiers from a client.
 
+## Audio capture
+
+After Foundation, [Audio Capture](https://github.com/aitelhq/omni/milestone/4) delivers microphone audio to a self-hosted server before any inference worker is installed. Listening and People consume stored or live audio later. The first release excludes system audio loopback, images, video and screen recording. Future sources can share authentication, queueing, transport and deletion while defining their own descriptors.
+
+### Platform targets
+
+All five targets require physical device tests. Backend choices are candidates to validate.
+
+| Target | Native adapter | Additional checks |
+| --- | --- | --- |
+| Android | Kotlin, AudioRecord and foreground recording controls | Screen lock, microphone contention, permission withdrawal and process restart |
+| iOS on iPhone | Swift, AVAudioSession and AVAudioEngine | Screen lock, calls, route changes and session interruption |
+| macOS | Rust with Core Audio | Permission prompts, input switches and sleep or wake |
+| Windows | Rust with WASAPI | Default device changes, exclusive access conflicts and USB disconnect |
+| Linux | Rust with PipeWire or ALSA | Device permissions, hotplug and audio service restart |
+
+Raspberry Pi Zero 2 W is a separate Linux ARM64 feasibility test. Its results do not gate the five target platforms.
+
+### Capture pipeline
+
+1. **Native input.** Require permission and an explicit local start. Let the user choose an available built-in or external microphone. Show the actual route, recording state and any conversion. Keep start, pause, resume and stop accessible. Stop reading immediately on pause, stop or permission loss. Never silently switch to another microphone.
+2. **Shared Rust client.** Pass frames through a bounded queue without blocking the audio callback. Track sequence, sample offsets and a monotonic clock anchored to server time. Report drift, dropped ranges and interruptions. Follow OS background restrictions. Require explicit resume after an interruption.
+3. **Local recovery.** Pair each device with an upload-only grant. Use platform secure storage for secrets and an encrypted, size-limited spool for unacknowledged frames. Stop collecting on local stop even if earlier uploads are pending. Reconnect with TLS, reconcile durable ranges and resend only missing data.
+4. **Server storage.** Stream interleaved s16le PCM in v1. Preserve the source rate and channel layout where possible. Disclose bit-depth conversion or reject unsupported input before streaming. A format or route change starts a new stream. Optional server-side FLAC must decode to the exact accepted PCM bytes and preserve source ranges. It cannot recover precision lost before ingest.
+5. **Worker isolation.** Keep inference and model downloads off the collector. A missing or stalled worker must not interrupt capture or durable storage.
+
+### Release evidence
+
+For each OS, record the hardware, OS version, actual input format, external microphone results where supported, permission denial, controls, background behavior and interruption recovery. Run with no worker and simulate disconnect, restart, spool overflow and retransmission. Compare received sample ranges and decoded audio with the source fixture. Report gaps and duplicate counts. Keep build results separate from hardware evidence. Use synthetic or consented recordings and publish only redacted results.
+
 ## Capture contract
 
-Use a versioned envelope for all sensors. Keep codec details in the stream descriptor. A phone can use a TLS WebSocket over a LAN or Tailscale. Preserve the device sample rate and channels. Resample only the worker's input copy.
+Use a versioned envelope for all sensors. Keep codec details in the stream descriptor. A capture client can use a TLS WebSocket over a LAN or Tailscale. Preserve the device sample rate and channels. Resample only the worker's input copy.
 
 Example PCM chunk header followed by a binary payload of 100 ms of mono audio. The server issues the recording and stream IDs when capture starts.
 
