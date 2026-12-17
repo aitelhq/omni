@@ -22,7 +22,20 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal class ConnectionRequest(val token: String, val endpoint: String, val ca: String)
+
 internal object Profile {
+    // Pass a single request within this process. Service intents never carry secrets.
+    val pending = java.util.concurrent.atomic.AtomicReference<ConnectionRequest?>()
+
+    fun resolve(ctx: Context, request: ConnectionRequest): String {
+        if (request.token.isNotEmpty()) return request.token
+        val profile = prefs(ctx)
+        check(profile.getString("endpoint", null) == request.endpoint)
+        check(profile.getString("ca", null) == request.ca)
+        return load(ctx)
+    }
+
     private const val ALIAS = "omni.upload"
     fun prefs(ctx: Context) = ctx.getSharedPreferences("capture", Context.MODE_PRIVATE)
     private fun key(): SecretKey {
@@ -66,7 +79,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (BuildConfig.DEBUG && java.io.File(filesDir, "fixture.json").exists()) {
-            Thread { syntheticUpload(filesDir) }.start()
+            Thread { syntheticUpload(applicationContext) }.start()
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -113,11 +126,13 @@ class MainActivity : Activity() {
                 return@button
             }
             try {
-                Profile.save(this,token.text.toString().trim(),endpoint.text.toString().trim(),ca.text.toString())
+                val request = ConnectionRequest(token.text.toString().trim(),
+                    endpoint.text.toString().trim(), ca.text.toString())
+                if (!Profile.pending.compareAndSet(null, request)) return@button
                 token.text.clear()
                 val input=ids[picker.selectedItemPosition]
                 startForegroundService(Intent(this,RecorderService::class.java).setAction("start").putExtra("device",input))
-            } catch (_:Exception) { RecorderService.message="Failed to start. Check permissions and device credentials." }
+            } catch (_:Exception) { Profile.pending.set(null); RecorderService.message="Failed to start. Check permissions and device credentials." }
         }
         button("Pause") { if(RecorderService.running) startService(Intent(this,RecorderService::class.java).setAction("pause")) }
         button("Stop") { stopService(Intent(this,RecorderService::class.java)) }
@@ -126,7 +141,8 @@ class MainActivity : Activity() {
 }
 
 // Debug runner reads only the private sandbox populated by scripts/mobile-smoke.py.
-private fun syntheticUpload(dir: java.io.File) {
+private fun syntheticUpload(ctx: Context) {
+    val dir = ctx.filesDir
     val input = java.io.File(dir, "fixture.json")
     val config = org.json.JSONObject(input.readText())
     input.delete()

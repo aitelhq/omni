@@ -35,7 +35,7 @@ private enum DeviceToken {
 final class Recorder: ObservableObject {
     @Published var endpoint = UserDefaults.standard.string(forKey: "endpoint") ?? "wss://"
     @Published var pem = UserDefaults.standard.string(forKey: "ca") ?? ""
-    @Published var token = DeviceToken.load()
+    @Published var token = ""
     @Published var selected = ""
     @Published var inputs: [AVAudioSessionPortDescription] = []
     @Published var phase = "Stopped"
@@ -64,10 +64,19 @@ final class Recorder: ObservableObject {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try dir.setResourceValues(values)
-            let secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            var secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            if secret.isEmpty {
+                guard endpoint == UserDefaults.standard.string(forKey: "endpoint"),
+                      pem == UserDefaults.standard.string(forKey: "ca") else {
+                    phase = "Enter a token for this server."
+                    return
+                }
+                secret = DeviceToken.load()
+            }
             let instance = try Capture(settings: Settings(directory: dir.path, endpoint: endpoint,
                 token: secret, caPem: pem, capacity: 268435456))
             try DeviceToken.save(secret)
+            token = ""
             UserDefaults.standard.set(endpoint, forKey: "endpoint")
             UserDefaults.standard.set(pem, forKey: "ca")
             client = instance
@@ -162,7 +171,7 @@ struct OmniRecorder: App {
                     if !recorder.paired {
                         Section("Private server") {
                             TextField("wss://host/v1/upload", text: $recorder.endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            SecureField("Device token", text: $recorder.token)
+                            SecureField("Device token · blank to reuse", text: $recorder.token)
                             TextEditor(text: $recorder.pem).frame(height: 85).font(.caption.monospaced())
                             Text("Paste the trusted PEM certificate above. Pairing also resumes pending uploads.")
                             Button("Configure client") { recorder.connect() }

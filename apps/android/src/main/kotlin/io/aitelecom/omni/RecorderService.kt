@@ -43,24 +43,30 @@ class RecorderService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        val request = Profile.pending.getAndSet(null) ?: run {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (running) return START_NOT_STICKY
         running=true
         capturing=true
         message="Starting microphone"
         startForeground(1,notification(message))
         val selected=intent.getIntExtra("device",0)
-        task=Thread { record(selected) }.also {it.start()}
+        task=Thread { record(selected, request) }.also {it.start()}
         return START_NOT_STICKY
     }
 
-    private fun record(selected:Int) {
+    private fun record(selected:Int, request:ConnectionRequest) {
         var client:Capture?=null
         var recorder:AudioRecord?=null
         try {
-            val p=Profile.prefs(this)
-            val capture=Capture(Settings(noBackupFilesDir.absolutePath,p.getString("endpoint","")!!,
-                Profile.load(this),p.getString("ca","")!!,268435456uL))
+            val secret = Profile.resolve(this, request)
+            val capture=Capture(Settings(noBackupFilesDir.absolutePath,request.endpoint,
+                secret,request.ca,268435456uL))
             client=capture
+            // Never replace the working credentials after a failed spool unlock.
+            Profile.save(this,request.token,request.endpoint,request.ca)
             val manager=getSystemService(AudioManager::class.java)
             val preferred=manager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull{it.id==selected}
             check(selected==0 || preferred!=null)

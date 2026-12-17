@@ -22,9 +22,13 @@ fn encode(data: &[u8], channels: u16, rate: u32) -> Result<Vec<u8>> {
     if !(1..=8).contains(&channels) || rate > 384000 || data.len() < 32 * usize::from(channels) {
         return Err("unsupported FLAC format or short chunk, PCM retained".into());
     }
-    let samples: Vec<i32> = data
-        .chunks_exact(2)
-        .map(|p| i16::from_le_bytes([p[0], p[1]]) as i32)
+    let (frames, remainder) = data.as_chunks::<2>();
+    if !remainder.is_empty() || !frames.len().is_multiple_of(usize::from(channels)) {
+        return Err("unaligned PCM, source retained".into());
+    }
+    let samples: Vec<i32> = frames
+        .iter()
+        .map(|p| i32::from(i16::from_le_bytes(*p)))
         .collect();
     let config = flacenc::config::Encoder::default()
         .into_verified()
