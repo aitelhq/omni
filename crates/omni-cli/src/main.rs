@@ -16,6 +16,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Verify and archive committed PCM chunks as FLAC
+    Archive {
+        #[arg(long)]
+        library: String,
+        recording: String,
+    },
     /// Queue a JSON source-range request and print its job ID
     Enqueue { manifest: PathBuf },
     /// Dispatch the oldest queued or expired job to a new private file
@@ -96,6 +102,10 @@ async fn main() -> Result<()> {
         return Err("Empty data directory".into());
     }
     match cli.command {
+        Command::Archive { library, recording } => println!(
+            "Archived {} chunks",
+            omni_server::vault(&home)?.archive(&library, &recording)?
+        ),
         Command::Enqueue { manifest } => {
             let job = serde_json::from_reader(std::fs::File::open(manifest)?)?;
             println!("{}", omni_server::vault(&home)?.enqueue(&job)?);

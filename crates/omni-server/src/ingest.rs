@@ -168,7 +168,8 @@ async fn upload(ws: &mut WebSocket, db: StateDb, grant: Grant) -> Result<()> {
                     let h:Hello=serde_json::from_str(&text)?;
                     let g=grant.clone();
                     let (session,ack)=db.run(move|v|v.start(g,h)).await?;
-                    send(ws,serde_json::json!({"session":session.session(),"ack":ack})).await?;
+                    let server_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
+                    send(ws,serde_json::json!({"server_ms":server_ms,"session":session.session(),"ack":ack})).await?;
                     upload=Some(Arc::new(session));
                     idle.as_mut().reset(tokio::time::Instant::now()+Duration::from_secs(60));
                 }

@@ -30,7 +30,7 @@ fn preview(c: &Connection, library: &str, recording: &str) -> Result<Impact> {
         "SELECT
         audio_removed=0 AND (audio_until IS NULL OR audio_until>unixepoch()),
         (SELECT count(*) FROM chunks WHERE stream=?1),
-        (SELECT coalesce(sum(length(pcm)),0) FROM chunks WHERE stream=?1),
+        (SELECT coalesce(sum(coalesce(original_bytes,length(pcm))),0) FROM chunks WHERE stream=?1),
         (SELECT count(*) FROM jobs WHERE stream=?1 AND state IN ('queued','leased')),
         (SELECT count(*) FROM artifacts a JOIN jobs j ON a.job=j.id WHERE j.stream=?1),
         (SELECT count(*) FROM result_index i JOIN artifacts a ON i.artifact=a.id JOIN jobs j ON a.job=j.id WHERE j.stream=?1),
@@ -48,7 +48,7 @@ fn preview(c: &Connection, library: &str, recording: &str) -> Result<Impact> {
 }
 
 fn remove_audio(c: &Connection, id: &str) -> Result<()> {
-    c.execute("UPDATE devices SET used=used-(SELECT coalesce(sum(length(pcm)),0) FROM chunks WHERE stream=?1)
+    c.execute("UPDATE devices SET used=used-(SELECT coalesce(sum(coalesce(original_bytes,length(pcm))),0) FROM chunks WHERE stream=?1)
         WHERE id=(SELECT device FROM sessions WHERE id=?1)",[id])?;
     c.execute("DELETE FROM chunks WHERE stream=?", [id])?;
     c.execute("UPDATE lifetimes SET audio_removed=1 WHERE stream=?", [id])?;

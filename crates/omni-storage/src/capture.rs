@@ -1,4 +1,5 @@
 //! A single encrypted transaction covers audio, ranges, quota and replay state.
+mod archive;
 pub mod jobs;
 use omni_protocol::session::{Offer, Session};
 use ring::{
@@ -104,7 +105,7 @@ fn owner(c: &Connection, g: &Grant) -> Result<String> {
 
 fn migrate(c: &Connection) -> Result<()> {
     let version: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version > 2 {
+    if version > 3 {
         return Err("unknown capture schema".into());
     }
     if version == 0 {
@@ -112,6 +113,9 @@ fn migrate(c: &Connection) -> Result<()> {
     }
     if version < 2 {
         c.execute_batch(include_str!("../migrations/jobs.sql"))?;
+    }
+    if version < 3 {
+        c.execute_batch(include_str!("../migrations/audio.sql"))?;
     }
     Ok(())
 }
@@ -227,10 +231,28 @@ impl Vault {
         if h.sequence >= next + 4096 || end > i64::MAX as u64 {
             return Err("outside replay window".into());
         }
-        let same=tx.query_row(
-            "SELECT first_sample=? AND end_sample=? AND pcm=? FROM chunks WHERE stream=? AND seq=?",
-            params![h.start_sample,end,frame.pcm,u.stream,h.sequence],
-            |r|r.get::<_,bool>(0)).optional()?;
+        let previous = tx
+            .query_row(
+                "SELECT first_sample,end_sample,codec,pcm FROM chunks WHERE stream=? AND seq=?",
+                params![u.stream, h.sequence],
+                |r| {
+                    Ok((
+                        r.get::<_, u64>(0)?,
+                        r.get::<_, u64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let same = if let Some((first, last, codec, data)) = previous {
+            Some(
+                (first, last) == (h.start_sample, end)
+                    && archive::decode(&codec, data)? == frame.pcm,
+            )
+        } else {
+            None
+        };
         match same {
             Some(false) => return Err("conflicting replay".into()),
             Some(true) => (),
@@ -259,8 +281,8 @@ impl Vault {
                     params![h.payload_bytes, device],
                 )?;
                 tx.execute(
-                    "INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm) VALUES(?,?,?,?,?)",
-                    params![u.stream, h.sequence, h.start_sample, end, frame.pcm],
+                    "INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm,timing) VALUES(?,?,?,?,?,?)",
+                    params![u.stream, h.sequence, h.start_sample, end, frame.pcm,h.timing.map(|t|serde_json::to_string(&t)).transpose()?],
                 )?;
             }
         }
@@ -348,7 +370,7 @@ mod tests {
             let tx = db.0.transaction().unwrap();
             tx.execute_batch(
                 "PRAGMA cache_size=1; UPDATE devices SET used=99;
-                INSERT INTO chunks VALUES('s',1,2,524290,zeroblob(1048576));",
+                INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm) VALUES('s',1,2,524290,zeroblob(1048576));",
             )
             .unwrap();
             std::process::exit(71);
@@ -364,7 +386,7 @@ mod tests {
             .unwrap();
         v.0.execute_batch(
             "INSERT INTO sessions VALUES('s','r','device','{}','none',1);
-            INSERT INTO chunks VALUES('s',0,0,2,x'01020304');
+            INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm) VALUES('s',0,0,2,x'01020304');
             UPDATE devices SET used=4;",
         )
         .unwrap();

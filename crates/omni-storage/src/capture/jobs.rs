@@ -98,7 +98,7 @@ pub(super) fn require_audio(c: &Connection, stream: &str) -> Result<()> {
     Ok(())
 }
 
-fn source(c: &Connection, library: &str, recording: &str) -> Result<String> {
+pub(super) fn source(c: &Connection, library: &str, recording: &str) -> Result<String> {
     Ok(c.query_row(
         "SELECT s.id FROM sessions s JOIN devices d ON s.device=d.id
         WHERE d.library=? AND s.recording=?",
@@ -127,7 +127,7 @@ fn metadata(c: &Connection, id: &str) -> Result<(Job, String)> {
     ))
 }
 
-fn format(c: &Connection, stream: &str) -> Result<omni_protocol::session::Offer> {
+pub(super) fn format(c: &Connection, stream: &str) -> Result<omni_protocol::session::Offer> {
     let raw: String = c.query_row("SELECT format FROM sessions WHERE id=?", [stream], |r| {
         r.get(0)
     })?;
@@ -146,14 +146,17 @@ fn read_range(c: &Connection, stream: &str, j: &Job) -> Result<Vec<u8>> {
         .ok_or("invalid job size")?;
     let mut data = Vec::with_capacity(size as usize);
     let mut stmt = c.prepare(
-        "SELECT substr(pcm,1+(max(first_sample,?2)-first_sample)*?4,
-            (min(end_sample,?3)-max(first_sample,?2))*?4)
-        FROM chunks WHERE stream=?1 AND first_sample<?3 AND end_sample>?2 ORDER BY first_sample",
+        "SELECT first_sample,end_sample,codec,pcm FROM chunks
+        WHERE stream=?1 AND first_sample<?3 AND end_sample>?2 ORDER BY first_sample",
     )?;
-    for part in stmt.query_map(params![stream, j.start, j.end, stride], |r| {
-        r.get::<_, Vec<u8>>(0)
-    })? {
-        data.extend(part?);
+    let mut rows = stmt.query(params![stream, j.start, j.end])?;
+    while let Some(row) = rows.next()? {
+        let first: u64 = row.get(0)?;
+        let last: u64 = row.get(1)?;
+        let decoded = super::archive::decode(row.get_ref(2)?.as_str()?, row.get(3)?)?;
+        let a = ((first.max(j.start) - first) * stride) as usize;
+        let b = ((last.min(j.end) - first) * stride) as usize;
+        data.extend_from_slice(decoded.get(a..b).ok_or("corrupt range")?);
     }
     if data.len() != size as usize {
         return Err("audio range incomplete".into());
