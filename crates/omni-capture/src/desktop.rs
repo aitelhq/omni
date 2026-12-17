@@ -277,8 +277,25 @@ fn main() -> Result<()> {
                 }
             }
         }
-        drop(audio);
+        // Invalidate the callback before closing the device. A PulseAudio
+        // disconnect can leave ALSA blocked inside the CPAL worker join.
+        fail.store(true, SeqCst);
         client.pause();
+        #[cfg(target_os = "linux")]
+        {
+            let (done, closed) = mpsc::channel();
+            thread::spawn(move || {
+                drop(audio);
+                let _ = done.send(());
+            });
+            if closed.recv_timeout(Duration::from_secs(2)).is_err() {
+                eprintln!("Audio driver did not close. Exiting without reopening the input.");
+                running = false;
+                interrupted = true;
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        drop(audio);
         total += frames.load(SeqCst);
         if running {
             paused = true;

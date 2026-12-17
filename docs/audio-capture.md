@@ -67,6 +67,8 @@ The reconnect test disconnects a TLS peer after receiving sequence zero but befo
 
 This optional test starts a PulseAudio null sink inside an isolated container, without a host sound device or outside network access. ALSA reads its monitor through the same desktop adapter used for a microphone. The script verifies recording on both sides of a pause, explicit stop, server acknowledgements, zero pending bytes and zero reported loss. One Debian ARM64 run accepted 153,600 frames in 300 packets. PulseAudio startup delays mean the frame count can vary.
 
+The second phase terminates PulseAudio during a read. Linux invalidates the callback before closing the stream. If the driver fails to close within two seconds, the CLI reports interruption, drains pending packets within its normal shutdown budget, then exits with an error. The test requires an explicit restart after PulseAudio returns. Physical hotplug remains a separate check.
+
 ```sh
 docker build -f deploy/Dockerfile.capture --target virtual-input -t omni-alsa:dev .
 docker run --rm -i --network none --cap-drop ALL --read-only --tmpfs /tmp:rw,mode=1777 omni-alsa:dev bash < scripts/linux-virtual.sh
