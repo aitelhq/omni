@@ -135,6 +135,15 @@ pub fn vault(home: &Path) -> Result<Vault> {
     Vault::open(&home.join("data/capture.db"), &key(home)?)
 }
 
+pub fn dispatch_selected(
+    home: &Path,
+    request: &omni_storage::capture::jobs::dispatch::Request,
+    ttl: u32,
+    file: &Path,
+) -> Result<omni_storage::capture::jobs::dispatch::Selection> {
+    vault(home)?.dispatch(request, ttl, &external(home, file)?)
+}
+
 pub fn dispatch(
     home: &Path,
     library: &str,

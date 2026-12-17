@@ -1,4 +1,5 @@
 """Offline deployment check. Creates temporary volumes and no published ports."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -93,6 +94,31 @@ def main():
             docker(*run, "--expect-denied", data=grant("other"), capture=False)
             assert lease("retry", 120) == other
             docker(*run, data=grant("retry"), capture=False)
+
+            # Discover both adapters inside a networkless sandbox. Request a
+            # cross-chunk range distinct from the previously completed jobs.
+            adapters = [json.loads(docker("run", "--rm", "--pull=never", "--network=none",
+                                         worker, "--adapter", name, "--describe"))
+                        for name in ("batch", "stream")]
+            pcm = (bytes(range(256)) * 37 + bytes(range(128))) * 2
+            for mode, expected, ends in [("live", "stream", [4656, 4912, 5168, 5200]),
+                                         ("backfill", "batch", [5200])]:
+                spec.update(recording=first if mode == "live" else second, start=4400, end=5200)
+                put("/state/job.json", json.dumps(spec).encode())
+                job_id = cli("enqueue", "/state/job.json")
+                manifest = dict(library="demo", job_id=job_id, mode=mode, languages=[],
+                                hardware=["cpu"], adapters=adapters)
+                put("/state/dispatch.json", json.dumps(manifest).encode())
+                selection = json.loads(cli("dispatch", "/state/dispatch.json",
+                                           "--out", "/secrets/" + mode))
+                assert selection["adapter"] == "checksum-" + expected
+                events = docker(*run, "--adapter", expected, data=grant(mode)).splitlines()
+                assert len(events) == len(ends)
+                for revision, (line, end) in enumerate(zip(events, ends), 1):
+                    assert json.loads(line) == dict(version=1, schema="checksum.v1", job_id=job_id,
+                        start=4400, end=end, revision=revision, final=end == 5200,
+                        sha256=hashlib.sha256(pcm[8800:2*end]).hexdigest())
+            print("Verified live revisions and offline backfill against source bytes")
             stop()
             print("Offline range, retry, expiration and network isolation passed")
     finally:
