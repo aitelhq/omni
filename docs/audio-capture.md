@@ -25,6 +25,12 @@ Use rustup and run scripts from the repository root. Generated Swift and Kotlin 
 * For iPhone use Xcode, XcodeGen, Apple Silicon and iOS 17 or newer. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim` then `scripts/mobile.sh ios`. Open apps/ios/OmniRecorder.xcodeproj. Select a signing team for physical devices. Configure the client to enable uploads. Tap Start recording separately. The token uses Keychain.
 * For Android use JDK 17, Gradle 8.14, SDK 36 and NDK r28. Set ANDROID_HOME and ANDROID_NDK_HOME. Run `rustup target add aarch64-linux-android x86_64-linux-android`, `scripts/mobile.sh android` and `gradle -p apps/android assembleDebug`. Start from the foreground. Allow microphone and notification access and tap Start again. Android Keystore protects the saved token. The foreground service owns capture. Pause and Stop release the microphone. Previously queued audio can still upload while the process lives. After process termination, use **Send pending audio · saved profile** to resume transfers with the saved server and credential. This action works without microphone or notification permission. Android can suspend or terminate the app in the background. Restart the app before changing a connected profile.
 
+### Mobile interruptions
+
+Both adapters require an explicit restart after a route change, a loss of microphone permission, a stopped audio engine or three seconds without input buffers. Silent PCM still counts as input. Android checks for system silencing on API 29 and above and checks for stalls independently of the blocking read. iOS stops on the beginning of an audio interruption or loss of audio services. An interruption end notification neither starts a stopped session nor cancels a later manual start.
+
+The debug smoke tests inject route, permission, engine and stall conditions. The Swift test also injects interruption notifications into the recorder and checks that a retired tap cannot enqueue audio. The Kotlin test injects system silencing into the input monitor and verifies that a late packet cannot clear its failure. These checks exercise application logic. Physical calls, OS permission revocation, screen locking and Bluetooth handoff still require hardware tests.
+
 ### Local synthetic checks
 
 Use disposable, booted emulators. Install OpenSSL with support for req -not_before. Put adb on PATH. Supply an iOS simulator UUID and an Android emulator serial. The script installs the debug app and uses an ephemeral local server. Android uses adb reverse. No microphone permission or worker is required.

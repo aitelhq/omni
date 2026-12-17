@@ -15,6 +15,7 @@ func syntheticUpload() -> Bool {
         let receipt = dir.appending(path: "receipt")
         if config["phase"] == "offline" {
             let source = Source(device: "Fixture", rate: 24000, channels: 1, conversion: "f32 to s16le")
+            try await checkInterruptions(client)
             try client.start(source: source)
             let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
             let retired = AudioTap(client: client, format: format)
@@ -60,5 +61,41 @@ func syntheticUpload() -> Bool {
       } catch { fatalError("Fixture failed \(error)") }
     }
     return true
+}
+@MainActor
+private func checkInterruptions(_ client: Capture) throws {
+    let controller = Recorder()
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
+    let source = Source(device: "Fixture", rate: 24000, channels: 1, conversion: "f32 to s16le")
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
+    buffer.frameLength = 480
+    buffer.floatChannelData![0].update(repeating: 0, count: 480)
+
+    func notification(_ type: AVAudioSession.InterruptionType) -> Notification {
+        Notification(name: AVAudioSession.interruptionNotification,
+                     userInfo: [AVAudioSessionInterruptionTypeKey: NSNumber(value: type.rawValue)])
+    }
+    let events: [(String, () -> Void)] = [
+        ("Audio session interrupted", { controller.interruption(notification(.began)) }),
+        ("Microphone changed", { controller.checkInput(uid: "other", running: true, permitted: true) }),
+        ("Microphone permission lost", { controller.checkInput(uid: "fixture", running: true, permitted: false) }),
+        ("Audio engine stopped", { controller.checkInput(uid: "fixture", running: false, permitted: true) }),
+        ("No input buffers", {
+            controller.checkInput(uid: "fixture", running: true, permitted: true, now: .now + .seconds(4))
+        })
+    ]
+    for (reason, event) in events {
+        try client.resume(source: source)
+        let tap = AudioTap(client: client, format: format)
+        controller.attachFixture(client, tap: tap)
+        controller.interruption(notification(.ended))
+        precondition(controller.active && client.status().active)
+        event()
+        precondition(controller.phase.hasPrefix(reason))
+        controller.interruption(notification(.ended))
+        precondition(!controller.active && !client.status().active)
+        try tap.submit(buffer)
+        precondition(client.status().queued == 0 && client.status().pendingBytes == 0)
+    }
 }
 #endif

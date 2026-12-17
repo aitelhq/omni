@@ -5,6 +5,7 @@ import AVFoundation
 final class AudioTap: @unchecked Sendable {
     private let lock = NSLock()
     private var client: Capture?
+    private var lastBuffer = ContinuousClock.now
     private let rate: Double
     private let channels: Int
 
@@ -12,6 +13,10 @@ final class AudioTap: @unchecked Sendable {
         self.client = client
         rate = format.sampleRate
         channels = Int(format.channelCount)
+    }
+
+    func stalled(at now: ContinuousClock.Instant = .now) -> Bool {
+        lock.withLock { client != nil && now - lastBuffer >= .seconds(3) }
     }
 
     func invalidate() {
@@ -38,6 +43,10 @@ final class AudioTap: @unchecked Sendable {
                 }
             }
         }
-        try lock.withLock { try client?.push(pcm: pcm) }
+        try lock.withLock {
+            guard let client else { return }
+            try client.push(pcm: pcm)
+            lastBuffer = .now
+        }
     }
 }

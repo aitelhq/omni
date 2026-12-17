@@ -1,5 +1,8 @@
 package io.aitelecom.omni
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.app.*
 import android.content.Intent
 import android.media.*
@@ -22,6 +25,43 @@ class RecorderService : Service() {
     @Volatile private var capturing=false
     @Volatile private var paused=false
     @Volatile private var interrupted=false
+    private var monitor: InputMonitor? = null
+
+    // Both the watchdog and the read loop check under inputLock so that
+    // a route change cannot be undone by the last pending read.
+    private fun inputFailure(device: AudioRecord, received: Boolean): String? {
+        val permitted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!permitted) return "Microphone permission lost"
+        return monitor?.inspect(
+            SystemClock.elapsedRealtime(), device.routedDevice?.id, permitted,
+            device.recordingState == AudioRecord.RECORDSTATE_RECORDING,
+            Build.VERSION.SDK_INT >= 29 && device.activeRecordingConfiguration?.isClientSilenced == true,
+            received
+        )
+    }
+
+    private fun interruptInput(reason: String) {
+        if (!capturing) return
+        capturing = false
+        interrupted = true
+        message = "$reason. Check input and resume manually."
+        main.post { stopSelf() }
+    }
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            synchronized(inputLock) {
+                val device = audio ?: return
+                if (!capturing || monitor == null) return
+                val failure = runCatching { inputFailure(device, false) }
+                    .getOrElse { "Audio input unavailable" }
+                if (failure != null) interruptInput(failure)
+                else main.postDelayed(this, 500)
+            }
+        }
+    }
+
     override fun onBind(intent:Intent?):IBinder?=null
 
     private fun notification(text:String): Notification {
@@ -82,39 +122,49 @@ class RecorderService : Service() {
             check(selected==0 || selected==route.id)
             val info="${route.productName} · ${device.sampleRate} Hz · ${device.channelCount} ch · s16le"
             capture.start(Source(route.productName.toString(),device.sampleRate.toUInt(),device.channelCount.toUShort(),"Android PCM16"))
+            synchronized(inputLock) {
+                if (!capturing) return
+                monitor = InputMonitor(route.id, SystemClock.elapsedRealtime())
+                main.postDelayed(watchdog, 500)
+            }
             main.post { if(capturing) startForeground(1,notification("Recording · $info")) }
             val bytes=ByteArray((device.sampleRate/20)*2*device.channelCount)
             while(capturing) {
                 val size=device.read(bytes,0,bytes.size,AudioRecord.READ_BLOCKING)
                 if(!capturing) break
-                check(size>0 && device.routedDevice?.id==route.id)
-                if(Build.VERSION.SDK_INT>=29) check(device.activeRecordingConfiguration?.isClientSilenced!=true)
+                check(size > 0)
                 val packet = bytes.copyOf(size)
                 synchronized(inputLock) {
                     if (!capturing) return
+                    val failure = inputFailure(device, true)
+                    if (failure != null) {
+                        interruptInput(failure)
+                        return
+                    }
                     capture.push(packet)
                     message="● Recording · $info"
                 }
             }
         } catch (_:Exception) {
-            if(capturing) {
-                interrupted=true
-                message="Interrupted. Check the route, certificate, queue and permissions before restarting."
+            synchronized(inputLock) {
+                interruptInput("Interrupted. Check profile, queue and permissions")
             }
         } finally {
             synchronized(inputLock) {
+                monitor = null
+                main.removeCallbacks(watchdog)
                 audio = null
                 runCatching { recorder?.stop() }
                 recorder?.release()
             }
             if (paused) client?.pause() else client?.stop()
-            if (capturing) main.post { if (capturing) stopSelf() }
         }
     }
 
     override fun onDestroy() {
         synchronized(inputLock) {
             capturing = false
+            main.removeCallbacks(watchdog)
             runCatching { audio?.stop() }
         }
         running = false

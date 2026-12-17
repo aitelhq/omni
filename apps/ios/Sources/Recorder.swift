@@ -92,8 +92,9 @@ final class Recorder: ObservableObject {
         defer { starting = false }
         let sessionID = UUID()
         generation = sessionID
-        guard await AVAudioApplication.requestRecordPermission() else { phase = "Microphone access denied"; return }
+        let granted = await AVAudioApplication.requestRecordPermission()
         guard sessionID == generation else { return }
+        guard granted else { phase = "Microphone access denied"; return }
         do {
             try audio.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetoothHFP])
             try audio.setActive(true)
@@ -138,16 +139,48 @@ final class Recorder: ObservableObject {
         engine = nil
         active = false
         if reason == "Paused" { client?.pause() } else { client?.stop() }
+        routeID = nil
         try? audio.setActive(false, options: .notifyOthersOnDeactivation)
         phase = reason
     }
 
+    func interrupt(_ reason: String) {
+        guard active || starting else { return }
+        stop(reason + " Resume manually.")
+    }
+
+    func interruption(_ note: Notification) {
+        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        // An end notification can arrive after an explicit restart.
+        guard raw != AVAudioSession.InterruptionType.ended.rawValue else { return }
+        interrupt("Audio session interrupted.")
+    }
+
+    func checkInput(uid: String?, running: Bool, permitted: Bool, now: ContinuousClock.Instant = .now) {
+        guard active else { return }
+        if !permitted { interrupt("Microphone permission lost.") }
+        else if uid == nil || uid != routeID { interrupt("Microphone changed.") }
+        else if !running { interrupt("Audio engine stopped.") }
+        else if tap?.stalled(at: now) == true { interrupt("No input buffers for three seconds.") }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    func attachFixture(_ capture: Capture, tap: AudioTap) {
+        client = capture
+        self.tap = tap
+        routeID = "fixture"
+        active = true
+        phase = "Recording"
+    }
+    #endif
+
     func update() {
         guard let s = client?.status() else { return }
         queue = "\(s.pendingBytes) bytes pending · \(s.acknowledged) stored · \(s.lostUs) µs lost" + (s.offline ? " · Offline" : "")
-        if active && (s.failure != nil || audio.currentRoute.inputs.first?.uid != routeID || engine?.isRunning != true) {
-            stop("Interrupted. Check input and resume manually.")
-        }
+        guard active else { return }
+        if s.failure != nil { interrupt("Capture queue failed."); return }
+        checkInput(uid: audio.currentRoute.inputs.first?.uid, running: engine?.isRunning == true,
+                   permitted: AVAudioApplication.shared.recordPermission == .granted)
     }
 }
 
@@ -197,10 +230,13 @@ struct OmniRecorder: App {
                     #endif
                     recorder.refresh()
                 }
-                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
-                    if recorder.active || recorder.starting { recorder.stop("Interrupted. Resume manually.") }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+                    .receive(on: RunLoop.main)) { recorder.interruption($0) }
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereLostNotification)
+                    .receive(on: RunLoop.main)) { _ in recorder.interrupt("Audio services unavailable.") }
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+                    .receive(on: RunLoop.main)) { _ in recorder.interrupt("Audio services restarted.") }
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
                     recorder.update()
                 }
                 .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in recorder.update() }

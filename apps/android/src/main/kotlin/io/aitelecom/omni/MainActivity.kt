@@ -169,6 +169,22 @@ private fun syntheticUpload(ctx: Context) {
     try {
         if (offline) {
             val source = uniffi.omni_capture.Source("Fixture", 24000u, 1u, "PCM16")
+            // The same monitor used by the recording service must reject a
+            // late buffer even after the system reports healthy input again.
+            val failures = listOf<Pair<String, (InputMonitor) -> String?>>(
+                "permission" to { it.inspect(100, 1, false, true, false, true) },
+                "changed" to { it.inspect(100, 2, true, true, false, true) },
+                "silenced" to { it.inspect(100, 1, true, true, true, true) },
+                "stopped" to { it.inspect(100, 1, true, false, false, false) },
+                "three seconds" to { it.inspect(3050, 1, true, true, false, false) }
+            )
+            for ((reason, event) in failures) {
+                val monitor = InputMonitor(1, 0)
+                check(monitor.inspect(50, 1, true, true, false, true) == null)
+                val failure = checkNotNull(event(monitor))
+                check(reason in failure)
+                check(monitor.inspect(3100, 1, true, true, false, true) == failure)
+            }
             client.start(source)
             client.pause()
             check(runCatching { client.push(ByteArray(960)) }.isFailure)
