@@ -1,6 +1,6 @@
 # Omni system architecture
 
-**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. Only the PCM header and its consistency checks are implemented. Deployment, authorization and retention controls remain design targets.
+**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The initial workspace implements local startup, SQLite metadata and a standalone PCM decoder. Network ingest, authorization and retention controls remain design targets.
 
 A phone should be able to keep recording while a GPU server restarts. Replacing a Korean speech model should leave the original recording and any speaker corrections intact. Adding a camera should require a capture adapter and a processor, with no change to how a user grants access or deletes a recording.
 
@@ -13,9 +13,9 @@ Use a single Cargo workspace. Share protocol types, buffering and recovery logic
 | [omni-protocol](../crates/omni-protocol/src/lib.rs) | Serde wire types and stateless PCM validation, independent of platform APIs | Initial implementation |
 | omni-core | Recording state, time ranges and retry rules | Planned |
 | omni-capture | Audio adapters, local buffering and device uploads | Planned |
-| omni-storage | Media and database interfaces | Planned |
-| omni-server | Ingest, access policy, queries and job dispatch | Planned |
-| omni-cli | Configuration and process entry points | Planned |
+| omni-storage | Media and database interfaces | SQLite metadata and migration v1 |
+| omni-server | Ingest, access policy, queries and job dispatch | Loopback health check and process control |
+| omni-cli | Configuration and process entry points | Local init, server, status and stop |
 
 Keep dependencies directed toward the shared types. Capture must never depend on server storage or inherit server credentials. Evaluate CPAL for desktop audio, Tokio and Axum for networking, rustls for TLS and SQLx for storage. These library choices remain open pending target tests.
 
@@ -118,6 +118,25 @@ Example PCM chunk header followed by a binary payload of 100 ms of mono audio. T
 4. Run transcription and diarization independently on overlapping windows. Show provisional text immediately and revise speaker assignments by source range. Finalize from durable audio after an interruption. A slow worker must never block capture.
 
 Use sample offsets for audio alignment and an explicit mapping to the recording clock for other sensors. Images use capture timestamps and media references. They do not need PCM fields.
+
+### PCM session v1
+
+The [session decoder](../crates/omni-protocol/src/session.rs) operates on an ordered byte stream. Transport authentication and durable receipt belong to later ingest work. Prefix each JSON offer or PCM header with its UTF-8 byte length as an unsigned big-endian 32-bit integer. The decoder accepts 1 to 4,096 bytes of JSON. The explicit limit applies before reading the JSON body.
+
+```json
+{"version":1,"encoding":"s16le","sample_rate_hz":48000,"channels":1,"max_payload_bytes":1048576}
+```
+
+1. The server supplies the recording and stream IDs. Accept version 1 with interleaved signed 16-bit little-endian audio, 1–32 channels and 1–384000 Hz. The client's proposed maximum must fit at least one sample per channel. Return the serialized session with the assigned IDs, accepted format, payload limit capped at 1 MiB and initial counters set to zero.
+2. Send one prefixed PCM header followed immediately by its declared raw bytes. Sequence and start sample both begin at zero. Increment sequence by one and start sample by the preceding per-channel sample count. The example above shows the thirteenth chunk.
+3. Reject mismatched IDs, versions, lengths, sequences and ranges before allocating the PCM buffer. Discard a malformed or truncated connection. The live decoder advances only after receiving the entire frame.
+4. For a sample rate, encoding or channel change, finish the current stream and negotiate a new stream ID with fresh counters. Preserve its mapping to the recording clock. Resumable upload and replay of committed ranges are separate ingest responsibilities.
+
+### Local storage and process control
+
+The server holds an exclusive file lock per profile. Status checks that lock and reports the bound address. Stop requests use a local file and require write access to the profile. No network shutdown route is exposed. Remote binds are rejected until TLS and device authentication are available.
+
+SQLite migrations run in an immediate transaction using `user_version`. Newer schemas fail closed. Composite keys enforce library ownership. Each sequence identifies one half-open sample range within its stream. SQLite integers are signed 64-bit values. Out-of-range protocol counters fail persistence. This layer stores metadata only.
 
 ## Replaceable processing
 

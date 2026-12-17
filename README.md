@@ -5,7 +5,7 @@
 Omni is a self-hosted project for finding your way back to a moment through the people, words, and files you remember. It starts with conversations. The same timeline can bring together a recording, a whiteboard photo, and the document you were discussing.
 
 > **Project status**
-> Omni is in early development. The Rust workspace contains the capture protocol and PCM validation tests. The server, apps and AI workers are still in design.
+> Omni is in early development. The Rust workspace includes a loopback health server, a CLI, SQLite metadata storage and a PCM decoder. Recording, network ingest, user authentication, AI processing and playback are planned.
 
 ## System architecture
 
@@ -16,6 +16,26 @@ See the [system architecture](docs/architecture.md) for module boundaries, the s
 ### Installation goals
 
 The plan is to distribute a standalone Rust server with an embedded web client and SQLite for Linux, macOS and Windows. A Raspberry Pi can run just the capture agent. Install speech models on a compatible worker separately. See [portable installation](docs/architecture.md#portable-installation) for proposed platforms and release criteria. No installers are available yet.
+
+### Run locally
+
+Build with stable Rust and a native C compiler for bundled SQLite. The resulting executable runs without a separate database, Python or Docker.
+
+```sh
+cargo build --locked -p omni-cli
+./target/debug/omni init
+./target/debug/omni server
+```
+
+In another terminal, run the following from the same checkout.
+
+```sh
+./target/debug/omni status
+curl http://127.0.0.1:8787/health
+./target/debug/omni stop
+```
+
+On Windows use `target\debug\omni.exe`. The default data directory is `~/.omni`. Set `OMNI_HOME` or pass `--home PATH` consistently for all commands to isolate a profile. Use a private, writable local directory. Startup creates missing directories and migrates `data/omni.db`. Change `listen` in `config.json` while stopped to choose a different loopback port. Only the health endpoint is exposed. Keep real recordings and personal data out of this development build.
 
 ### Development
 

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/omni-protocol"]
+members = ["crates/omni-*"]
 resolver = "3"
 
 [workspace.package]
