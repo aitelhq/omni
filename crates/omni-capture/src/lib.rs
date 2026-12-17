@@ -324,3 +324,6 @@ fn offline_restart_keeps_only_unacknowledged_data_and_reports_overflow() {
     db.remove(row).unwrap();
     assert_eq!(db.bytes().unwrap(), 0);
 }
+
+#[cfg(test)]
+mod reconnect;

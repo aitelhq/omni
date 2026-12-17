@@ -1,17 +1,19 @@
 """Use disposable simulators only. Neither application opens an input device."""
 
-import sys, subprocess as sp, json, time, tempfile, os, re
+import sys, subprocess as sp, json, time, tempfile, os, re, uuid, ssl, http.client
 from pathlib import Path
 
 bundle = "io.aitelecom.omni.capture"
 platform, device = sys.argv[1:]
-assert platform in ("ios", "android")
+if platform not in ("ios", "android"):
+    raise SystemExit("Pass ios or android and a disposable virtual device ID")
 ios = platform == "ios"
-assert ios or re.fullmatch("emulator-[0-9]+", device)
+if not ios and not re.fullmatch("emulator-[0-9]+", device):
+    raise SystemExit("Android smoke tests only run on an emulator")
 
 
 def run(*args, **kwargs):
-    return sp.check_output(args, timeout=45, **kwargs).decode().strip()
+    return sp.check_output(args, timeout=120, **kwargs).decode().strip()
 
 
 def sim(*args):
@@ -27,6 +29,7 @@ def private(*args, **kwargs):
 
 
 if ios:
+    sim("bootstatus")
     sim("install", "target/xcode/Build/Products/Debug-iphonesimulator/OmniRecorder.app")
     docs = Path(sim("get_app_container", bundle, "data")) / "Documents"
 else:
@@ -46,38 +49,39 @@ with tempfile.TemporaryDirectory(prefix="omni-fixture-") as wd:
     cli("init")
     cli("keygen", r / "key")
     cli("pair", "local-test", "--library", "temp", "--token-file", r / "token")
-    sp.run(
-        [
-            "openssl",
-            "req",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-x509",
-            "-not_before",
-            time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() - 600)),
-            "-days",
-            "1",
-            "-subj",
-            "/CN=localhost",
-            "-addext",
-            "basicConstraints=critical,CA:FALSE",
-            "-addext",
-            "subjectAltName=IP:127.0.0.1",
-            "-keyout",
-            r / "tls.key",
-            "-out",
-            r / "cert.pem",
-        ],
-        check=True,
-        stderr=sp.DEVNULL,
-    )
+    for name in ("cert", "untrusted"):
+        sp.run(
+            [
+                "openssl",
+                "req",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-x509",
+                "-not_before",
+                time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() - 600)),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-keyout",
+                r / (name + ".key"),
+                "-out",
+                r / (name + ".pem"),
+            ],
+            check=True,
+            stderr=sp.DEVNULL,
+        )
     (home / "config.json").write_text(
         json.dumps(
             dict(
                 listen="127.0.0.1:0",
                 tls=dict(
-                    certificate=str(r / "cert.pem"), private_key=str(r / "tls.key")
+                    certificate=str(r / "cert.pem"), private_key=str(r / "cert.key")
                 ),
             )
         )
@@ -89,51 +93,139 @@ with tempfile.TemporaryDirectory(prefix="omni-fixture-") as wd:
                 break
             time.sleep(0.05)
         url = "wss://" + (home / "address").read_text() + "/v1/upload"
-        config = json.dumps(
-            dict(
-                url=url,
-                token=(r / "token").read_text().strip(),
-                pem=(r / "cert.pem").read_text(),
-            )
-        )
-        if ios:
-            (docs / "receipt").unlink(missing_ok=True)
-            (docs / "fixture.json").write_text(config)
-            run(
-                "xcrun",
-                "simctl",
-                "launch",
-                "--terminate-running-process",
-                device,
-                bundle,
-            )
-        else:
+        run_id = str(uuid.uuid4())
+        if not ios:
             port = "tcp:" + url.split(":")[2].split("/")[0]
             adb("reverse", port, port)
-            adb("shell", "am", "force-stop", bundle)
-            private("rm", "-f", "files/receipt")
-            private("tee", "files/fixture.json", input=config.encode())
-            adb(
-                "shell", "am", "start", "-n", bundle + "/io.aitelecom.omni.MainActivity"
-            )
-        for _ in range(60):
-            time.sleep(0.25)
-            try:
-                rec = (
-                    (docs / "receipt").read_text()
-                    if ios
-                    else private("cat", "files/receipt", stderr=sp.DEVNULL)
+
+        def launch(phase):
+            config = json.dumps(
+                dict(
+                    url=url,
+                    phase=phase,
+                    run=run_id,
+                    token=(r / "token").read_text().strip(),
+                    pem=(
+                        r / ("untrusted.pem" if phase == "offline" else "cert.pem")
+                    ).read_text(),
                 )
-                if re.fullmatch("[0-9a-f]{64}", rec):
-                    break
-            except (FileNotFoundError, sp.CalledProcessError):
-                pass
-        else:
-            raise RuntimeError("Missing receipt")
-        cli("archive", "--library", "temp", rec)
-        report = json.loads(cli("preview", "--library", "temp", rec))
-        assert (report["chunks"], report["pcm_bytes"]) == (12, 11520)
-        print(platform, "PASS 12 acknowledged packets, 11520 decoded bytes")
+            )
+            if ios:
+                (docs / "receipt").unlink(missing_ok=True)
+                (docs / "fixture.json").write_text(config)
+                run(
+                    "xcrun",
+                    "simctl",
+                    "launch",
+                    "--terminate-running-process",
+                    device,
+                    bundle,
+                )
+            else:
+                adb("shell", "am", "force-stop", bundle)
+                private("rm", "-f", "files/receipt")
+                private("tee", "files/fixture.json", input=config.encode())
+                adb(
+                    "shell",
+                    "am",
+                    "start",
+                    "-n",
+                    bundle + "/io.aitelecom.omni.MainActivity",
+                )
+            for _ in range(120):
+                time.sleep(0.25)
+                try:
+                    rec = (
+                        (docs / "receipt").read_text()
+                        if ios
+                        else private("cat", "files/receipt", stderr=sp.DEVNULL)
+                    )
+                    pattern = "offline" if phase == "offline" else "[0-9a-f]{64}"
+                    if re.fullmatch(pattern, rec):
+                        return rec
+                except (FileNotFoundError, sp.CalledProcessError):
+                    pass
+            else:
+                raise RuntimeError("Missing receipt")
+
+        # A valid, unrelated trust anchor must leave every packet queued.
+        launch("offline")
+        rec = launch("replay")
+        binary = Path("target/debug/examples/fixture")
+        reference = run(binary, url, r / "rust", r / "token", r / "cert.pem")
+        rust_rec = re.fullmatch(
+            r"acknowledged=12 pending=0 recording=([a-f0-9]{64})", reference
+        )
+        if not rust_rec:
+            raise RuntimeError("Reference upload failed")
+        host = (home / "address").read_text().strip()
+        context = ssl.create_default_context(cafile=str(r / "cert.pem"))
+
+        def read_range(recording, start, end):
+            spec = dict(
+                library="temp",
+                recording=recording,
+                start=start,
+                end=end,
+                operation="checksum",
+                model="fixture-v1",
+                config_digest="0" * 64,
+            )
+            (r / "job").write_text(json.dumps(spec))
+            cli("enqueue", r / "job")
+            grant_path = r / str(uuid.uuid4())
+            cli(
+                "lease",
+                "--library",
+                "temp",
+                "--operation",
+                "checksum",
+                "--ttl",
+                "120",
+                "--out",
+                grant_path,
+            )
+            grant = json.loads(grant_path.read_text())
+            if grant["job"]["recording"] != recording:
+                raise RuntimeError("Wrong recording leased")
+            conn = http.client.HTTPSConnection(host, context=context, timeout=10)
+            try:
+                conn.request(
+                    "GET",
+                    "/v1/jobs/" + grant["id"] + "/input",
+                    headers={"Authorization": "Bearer " + grant["token"]},
+                )
+                response = conn.getresponse()
+                if response.status != 200:
+                    raise RuntimeError("Range read failed")
+                return response.read()
+            finally:
+                conn.close()
+
+        expected = b"".join(bytes([n]) * 960 for n in range(12))
+        for recording in (rust_rec[1], rec):
+            report = json.loads(cli("preview", "--library", "temp", recording))
+            if (report["chunks"], report["pcm_bytes"]) != (12, len(expected)):
+                raise RuntimeError("Missing or duplicate chunks")
+            # Check full coverage plus chunk boundaries with scoped grants.
+            full = read_range(recording, 0, 5760)
+            partial = read_range(recording, 479, 481)
+            if full != expected or partial != expected[958:962]:
+                raise RuntimeError("PCM range mismatch")
+            if "Archived 12 chunks" not in cli(
+                "archive", "--library", "temp", recording
+            ):
+                raise RuntimeError("Archive incomplete")
+            if (
+                read_range(recording, 1, 5759) != expected[2:-2]
+                or read_range(recording, 0, 480) != expected[:960]
+                or read_range(recording, 5280, 5760) != expected[-960:]
+            ):
+                raise RuntimeError("FLAC range mismatch")
+        print(
+            platform,
+            "PASS untrusted TLS, cold restart, 12 acknowledgements, exact PCM and FLAC ranges vs Rust",
+        )
     finally:
         proc.terminate()
         proc.wait(timeout=10)

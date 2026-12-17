@@ -31,6 +31,7 @@ Use disposable, booted emulators. Install OpenSSL with support for req -not_befo
 
 ```sh
 cargo build --locked -p omni-cli
+cargo build --locked -p omni-capture --example fixture
 cargo test --workspace --locked
 xcodebuild -project apps/ios/OmniRecorder.xcodeproj -scheme OmniRecorder \
   -destination "id=$SIMULATOR_UUID" -derivedDataPath target/xcode build
@@ -50,12 +51,23 @@ Run `omni archive --library LIBRARY RECORDING_ID` on the server. Each supported 
 
 | Target | Observed | Still required |
 | --- | --- | --- |
-| macOS | Bluetooth route, 24 kHz mono Float32 to PCM16. A three-second run delivered 60,000 frames in 125 acknowledged packets. Zero pending bytes. Verified FLAC round trip of 120,000 bytes. Temporary data removed. | Permission denial, hotplug, sleep, longer runs |
+| macOS | Mac15,9 running macOS 27.2.1, Bluetooth route, 24 kHz mono Float32 to PCM16. A three-second run delivered 60,000 frames in 125 acknowledged packets. Zero pending bytes. Verified FLAC round trip of 120,000 bytes. Temporary data removed. | Permission denial, hotplug, sleep, longer runs |
 | iPhone | iPhone 17 simulator, iOS 26.4, Swift synthetic upload. Unsigned ARM64 device build. | Physical input, screen lock, calls and route changes |
 | Android | ARM64 emulator API 36.1, Kotlin synthetic upload, stopped startup and denied microphone and notification permissions with no running service | Physical input, foreground notification, contention, lock and revoke |
-| Linux | Debian ARM64 binary build and help command | ALSA hardware, hotplug, service restart and Pi measurements |
-| Windows | WASAPI adapter included in the desktop CI build | Hardware, exclusive access, input changes and disconnect |
+| Linux | Debian 13 ARM64 container, virtual ALSA input via PulseAudio, 48 kHz stereo Float32 to PCM16, pause, resume and stop | ALSA hardware, hotplug, service restart and Pi measurements |
+| Windows | Windows hosted runner compiled the WASAPI adapter and passed the software suite | Hardware, exclusive access, input changes and disconnect |
 
-Both app fixtures reject input while paused, resume, stop and receive 12 acknowledgements for 11,520 PCM bytes each at 24 kHz mono. The server verifies FLAC encoding without inference. Fixtures bypass AudioRecord and AVAudioEngine. The first Mac test rejected a CA certificate presented as a server leaf. The repeat used a valid leaf. No raw audio or credentials belong in reports.
+Both app fixtures reject input while paused, resume and stop. An unrelated TLS trust anchor leaves 11,520 pending PCM bytes at 24 kHz mono and no acknowledgements. After a process restart with the correct certificate, each app drains the original queue without adding samples. The script verifies 12 chunks and compares every byte against the same deterministic source sent from Rust. Scoped read grants cover the complete PCM stream, samples [479, 481) across a packet boundary, and overlapping first, interior and last ranges after FLAC conversion. Fixtures bypass AudioRecord and AVAudioEngine. The first Mac test rejected a CA certificate presented as a server leaf. The repeat used a valid leaf. No raw audio or credentials belong in reports.
 
 A separate Rust restart test ran the fixture against a stopped local server. The first process left 11,520 bytes pending. A fresh process reused the same queue with the server online and acknowledged all 24 packets across both runs, leaving zero pending bytes. The offline container check also recovered recordings after server replacement, archived them and read a range spanning two FLAC chunks.
+
+The reconnect test disconnects a TLS peer after receiving sequence zero but before sending its acknowledgement. The peer reports that commit during resume and advances its clock by 90 seconds. Only sequence one is transmitted on the second connection. Its start sample remains 480 and its clock anchor is unchanged.
+
+### Linux virtual input
+
+This optional test starts a PulseAudio null sink inside an isolated container, without a host sound device or outside network access. ALSA reads its monitor through the same desktop adapter used for a microphone. The script verifies recording on both sides of a pause, explicit stop, server acknowledgements, zero pending bytes and zero reported loss. One Debian ARM64 run accepted 153,600 frames in 300 packets. PulseAudio startup delays mean the frame count can vary.
+
+```sh
+docker build -f deploy/Dockerfile.capture --target virtual-input -t omni-alsa:dev .
+docker run --rm -i --network none --cap-drop ALL --read-only --tmpfs /tmp:rw,mode=1777 omni-alsa:dev bash < scripts/linux-virtual.sh
+```

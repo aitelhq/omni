@@ -147,16 +147,28 @@ private fun syntheticUpload(ctx: Context) {
     val config = org.json.JSONObject(input.readText())
     input.delete()
     val client = uniffi.omni_capture.Capture(uniffi.omni_capture.Settings(
-        java.io.File(dir, "synthetic-" + java.util.UUID.randomUUID()).absolutePath, config.getString("url"),
+        java.io.File(dir, "synthetic-" + java.util.UUID.fromString(config.getString("run"))).absolutePath, config.getString("url"),
         config.getString("token"), config.getString("pem"), 1000000uL))
     try {
-        val source = uniffi.omni_capture.Source("Fixture", 24000u, 1u, "PCM16")
-        client.start(source)
-        client.pause()
-        check(runCatching { client.push(ByteArray(960)) }.isFailure)
-        client.resume(source)
-        repeat(12) { n -> client.push(ByteArray(960) { n.toByte() }) }
-        client.stop()
+        if (config.getString("phase") == "offline") {
+            val source = uniffi.omni_capture.Source("Fixture", 24000u, 1u, "PCM16")
+            client.start(source)
+            client.pause()
+            check(runCatching { client.push(ByteArray(960)) }.isFailure)
+            client.resume(source)
+            repeat(12) { n -> client.push(ByteArray(960) { n.toByte() }) }
+            client.stop()
+            repeat(300) {
+                val status = client.status()
+                if (status.offline && status.queued == 0uL && status.pendingBytes == 11520uL && status.acknowledged == 0uL) {
+                    client.shutdown()
+                    java.io.File(dir, "receipt").writeText("offline")
+                    return
+                }
+                Thread.sleep(50)
+            }
+            error("Expected encrypted backlog")
+        }
         for (i in 0..200) {
             val status = client.status()
             if (status.acknowledged == 12uL && status.pendingBytes == 0uL && !status.active) {
