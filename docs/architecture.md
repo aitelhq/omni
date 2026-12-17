@@ -1,8 +1,25 @@
 # Omni system architecture
 
-**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** No runtime or security controls are implemented yet.
+**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. Only the PCM header and its consistency checks are implemented. Deployment, authorization and retention controls remain design targets.
 
 A phone should be able to keep recording while a GPU server restarts. Replacing a Korean speech model should leave the original recording and any speaker corrections intact. Adding a camera should require a capture adapter and a processor, with no change to how a user grants access or deletes a recording.
+
+## Rust workspace
+
+Use a single Cargo workspace. Share protocol types, buffering and recovery logic across the server and capture clients. Keep audio callbacks free of blocking I/O and pass frames through bounded queues. Measure missed frames and queue pressure on each device.
+
+| Component | Boundary | Status |
+| --- | --- | --- |
+| [omni-protocol](../crates/omni-protocol/src/lib.rs) | Serde wire types and stateless PCM validation, independent of platform APIs | Initial implementation |
+| omni-core | Recording state, time ranges and retry rules | Planned |
+| omni-capture | Audio adapters, local buffering and device uploads | Planned |
+| omni-storage | Media and database interfaces | Planned |
+| omni-server | Ingest, access policy, queries and job dispatch | Planned |
+| omni-cli | Configuration and process entry points | Planned |
+
+Keep dependencies directed toward the shared types. Capture must never depend on server storage or inherit server credentials. Evaluate CPAL for desktop audio, Tokio and Axum for networking, rustls for TLS and SQLx for storage. These library choices remain open pending target tests.
+
+Use Swift and Kotlin for device permissions and mobile audio sessions. Evaluate UniFFI for calling the shared Rust code. Keep unsafe platform bindings isolated from safe protocol code. Python workers communicate through the versioned job protocol so a worker can run on a separate host. A TypeScript client consumes the server API.
 
 ## Deployment
 
@@ -39,8 +56,8 @@ Use a local directory for media. The standalone profile uses embedded SQLite for
 
 | Role | Proposed implementation | Distribution target |
 | --- | --- | --- |
-| Server and CLI | Go, embedded web assets and SQLite | Native archives for Linux, macOS and Windows on x86-64 and ARM64. Optional multi-architecture Linux container |
-| Desktop and edge capture | Go agent with platform audio adapters | Native packages for the same targets, including Raspberry Pi OS 64-bit on Zero 2 W with a compatible microphone |
+| Server and CLI | Rust, embedded web assets and SQLite | Native archives for Linux, macOS and Windows on x86-64 and ARM64. Optional multi-architecture Linux container |
+| Desktop and edge capture | Rust agent with platform audio adapters | Native packages for the same targets, including Raspberry Pi OS 64-bit on Zero 2 W with a compatible microphone |
 | Mobile capture | Swift on iOS and Kotlin on Android | Platform apps sharing the capture protocol and conformance fixtures |
 | Inference | Python reference worker or another compatible executable | Separate versioned CPU, Apple Silicon or NVIDIA packages where supported by the model |
 | Web client | TypeScript compiled to static assets | Served by the server without a Node.js runtime on the host |

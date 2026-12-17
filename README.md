@@ -5,17 +5,31 @@
 Omni is a self-hosted project for finding your way back to a moment through the people, words, and files you remember. It starts with conversations. The same timeline can bring together a recording, a whiteboard photo, and the document you were discussing.
 
 > **Project status**
-> Omni is in the design stage. This repository describes the system. There is no runnable app or server yet.
+> Omni is in early development. The Rust workspace contains the capture protocol and PCM validation tests. The server, apps and AI workers are still in design.
 
 ## System architecture
 
-Omni separates capture, storage, processing and access. The capture device can upload audio without browsing past recordings. The server manages permissions and retention. Workers on a Mac or GPU host receive only the input assigned to their job. You can switch speech models without changing the capture app.
+Rust is the core language for capture, the streaming protocol, storage, the server and the CLI. The design keeps Python inference workers and the TypeScript web client independent of the Rust core. The capture device can upload audio without browsing past recordings. The server manages permissions and retention. Workers on a Mac or GPU host receive only the input assigned to their job. You can switch speech models without changing the capture app.
 
 See the [system architecture](docs/architecture.md) for module boundaries, the streaming protocol, security controls and recovery tests.
 
 ### Installation goals
 
-The plan is to distribute a standalone Go server with an embedded web client and SQLite for Linux, macOS and Windows. A Raspberry Pi can run just the capture agent. Install speech models on a compatible worker separately. See [portable installation](docs/architecture.md#portable-installation) for proposed platforms and release criteria. No installers are available yet.
+The plan is to distribute a standalone Rust server with an embedded web client and SQLite for Linux, macOS and Windows. A Raspberry Pi can run just the capture agent. Install speech models on a compatible worker separately. See [portable installation](docs/architecture.md#portable-installation) for proposed platforms and release criteria. No installers are available yet.
+
+### Development
+
+With a current stable Rust toolchain, run these commands from the repository root.
+
+```sh
+cargo test --workspace --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+The [protocol crate](crates/omni-protocol/src/lib.rs) checks the PCM example in the architecture document. No microphone, GPU or Python installation is required for these tests.
+
+Follow the [Omni Roadmap](https://github.com/orgs/aitelhq/projects/1) for planned work.
 
 ## Find the moment
 
