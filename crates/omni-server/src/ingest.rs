@@ -7,7 +7,7 @@ use axum::{
     },
     http::{HeaderMap, StatusCode},
     response::Response,
-    routing::get,
+    routing::{get, post},
 };
 use omni_protocol::session::{MAX_HEADER, MAX_PCM};
 use omni_storage::capture::{Grant, Hello, Result, Vault};
@@ -41,12 +41,80 @@ impl StateDb {
 }
 
 pub fn router(vault: Vault) -> Router {
+    let state = StateDb {
+        vault: Arc::new(Mutex::new(vault)),
+        slots: Arc::new(Semaphore::new(32)),
+    };
+    let weak = Arc::downgrade(&state.vault);
+    tokio::spawn(async move {
+        let mut tick = interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            let Some(vault) = weak.upgrade() else { break };
+            let result = tokio::task::spawn_blocking(move || {
+                let mut v = vault.lock().map_err(|_| "unavailable")?;
+                v.sweep()
+            })
+            .await;
+            if !matches!(result, Ok(Ok(()))) {
+                eprintln!("Retention sweep failed");
+            }
+        }
+    });
     Router::new()
         .route("/v1/upload", get(upgrade))
-        .with_state(StateDb {
-            vault: Arc::new(Mutex::new(vault)),
-            slots: Arc::new(Semaphore::new(32)),
-        })
+        .route("/v1/jobs/{id}/input", get(input))
+        .route(
+            "/v1/jobs/{id}/result",
+            post(result).layer(axum::extract::DefaultBodyLimit::max(65536)),
+        )
+        .with_state(state)
+}
+
+fn credential(headers: &HeaderMap) -> std::result::Result<String, StatusCode> {
+    if headers.contains_key("origin") {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|s| s.len() == 64)
+        .map(str::to_owned)
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+async fn input(
+    State(db): State<StateDb>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+) -> std::result::Result<impl axum::response::IntoResponse, StatusCode> {
+    let token = credential(&headers)?;
+    let data = db
+        .run(move |v| v.input(&id, &token))
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    Ok((
+        [
+            ("cache-control", "no-store"),
+            ("content-type", "application/octet-stream"),
+        ],
+        data,
+    ))
+}
+
+async fn result(
+    State(db): State<StateDb>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> std::result::Result<StatusCode, StatusCode> {
+    let token = credential(&headers)?;
+    let submission = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    db.run(move |v| v.complete(&id, &token, &submission))
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn upgrade(
@@ -54,21 +122,12 @@ async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> std::result::Result<Response, StatusCode> {
-    if headers.contains_key("origin") {
-        return Err(StatusCode::FORBIDDEN);
-    }
+    let token = credential(&headers)?;
     let slot = db
         .slots
         .clone()
         .try_acquire_owned()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|s| s.len() == 64)
-        .ok_or(StatusCode::UNAUTHORIZED)?
-        .to_owned();
     let grant = db
         .run(move |v| v.authorize(&token))
         .await

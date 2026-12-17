@@ -1,4 +1,5 @@
 //! A single encrypted transaction covers audio, ranges, quota and replay state.
+pub mod jobs;
 use omni_protocol::session::{Offer, Session};
 use ring::{
     digest::{SHA256, digest},
@@ -101,15 +102,25 @@ fn owner(c: &Connection, g: &Grant) -> Result<String> {
     )?)
 }
 
+fn migrate(c: &Connection) -> Result<()> {
+    let version: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version > 2 {
+        return Err("unknown capture schema".into());
+    }
+    if version == 0 {
+        c.execute_batch(include_str!("../migrations/capture.sql"))?;
+    }
+    if version < 2 {
+        c.execute_batch(include_str!("../migrations/jobs.sql"))?;
+    }
+    Ok(())
+}
+
 impl Vault {
     pub fn open(path: &Path, key: &Path) -> Result<Self> {
         let mut c = encrypted(path, key)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        match tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? {
-            0 => tx.execute_batch(include_str!("../migrations/capture.sql"))?,
-            1 => (),
-            _ => return Err("unknown capture schema".into()),
-        }
+        migrate(&tx)?;
         tx.commit()?;
         Ok(Self(c))
     }
@@ -182,6 +193,7 @@ impl Vault {
             }
             (id, rec)
         };
+        jobs::require_audio(&tx, &stream)?;
         let session = Session::negotiate(h.format, &recording, &stream)?;
         let ack = acknowledge(&tx, &stream)?;
         tx.commit()?;
@@ -206,6 +218,7 @@ impl Vault {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let device = owner(&tx, &u.grant)?;
+        jobs::require_audio(&tx, &u.stream)?;
         let next: u64 = tx.query_row(
             "SELECT next_seq FROM sessions WHERE id=? AND device=?",
             params![u.stream, device],
@@ -308,7 +321,12 @@ pub fn snapshot(from: &Path, to: &Path, key: &Path, restore: bool) -> Result<()>
             return Err("snapshot integrity failure".into());
         }
         if restore {
-            target.execute("UPDATE devices SET revoked=1", [])?;
+            migrate(&target)?;
+            target.execute_batch(
+                "UPDATE devices SET revoked=1;
+                UPDATE jobs SET lease_hash=NULL,expires=NULL,
+                state=CASE WHEN state='leased' THEN 'queued' ELSE state END;",
+            )?;
         }
     }
     temp.as_file().sync_all()?;

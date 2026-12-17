@@ -1,0 +1,12 @@
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/*/Cargo.toml
+!crates/*/src/
+!crates/*/src/**/*.rs
+!crates/*/migrations/
+!crates/*/migrations/*.sql
+!docs/architecture.md
+!deploy/worker.py
+!deploy/fixture.py

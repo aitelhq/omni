@@ -33,3 +33,15 @@ jobs:
       - name: Record validation scope
         shell: bash
         run: echo "Native build and software tests only. No physical microphone or GPU was tested." >> "$GITHUB_STEP_SUMMARY"
+  offline:
+    name: Offline container recovery and worker isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t omni-stage3:dev .
+      - run: docker build --target worker -t omni-stage3-worker:dev .
+      - run: docker build -f deploy/Dockerfile.test -t omni-stage3-fixture:dev .
+      - run: python3 deploy/smoke.py

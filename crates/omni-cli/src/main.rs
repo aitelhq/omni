@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 use clap::{Parser, Subcommand};
 use omni_server::Result;
+use omni_storage::capture::jobs::{Operation, Retention};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -15,6 +16,47 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Queue a JSON source-range request and print its job ID
+    Enqueue { manifest: PathBuf },
+    /// Dispatch the oldest queued or expired job to a new private file
+    Lease {
+        #[arg(long)]
+        library: String,
+        #[arg(long, value_parser=["checksum","transcribe","diarize"])]
+        operation: String,
+        #[arg(long, default_value_t = 300)]
+        ttl: u32,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Preview deletion and obtain a confirmation tied to its impact
+    Preview {
+        #[arg(long)]
+        library: String,
+        recording: String,
+    },
+    /// Delete the current recording and all descendants
+    Delete {
+        #[arg(long)]
+        library: String,
+        recording: String,
+        #[arg(long)]
+        confirm: String,
+    },
+    /// Update retention deadlines (UTC Unix seconds). Omitted classes keep their settings
+    Retention {
+        #[arg(long)]
+        library: String,
+        recording: String,
+        #[arg(long)]
+        audio_until: Option<i64>,
+        #[arg(long)]
+        text_until: Option<i64>,
+        #[arg(long)]
+        profile_until: Option<i64>,
+    },
+    /// Enforce all due retention policies
+    Sweep,
     /// Create local configuration and migrate the database
     Init,
     /// Run the loopback server in the foreground
@@ -54,6 +96,46 @@ async fn main() -> Result<()> {
         return Err("Empty data directory".into());
     }
     match cli.command {
+        Command::Enqueue { manifest } => {
+            let job = serde_json::from_reader(std::fs::File::open(manifest)?)?;
+            println!("{}", omni_server::vault(&home)?.enqueue(&job)?);
+        }
+        Command::Lease {
+            library,
+            operation,
+            ttl,
+            out,
+        } => {
+            let op: Operation = serde_json::from_value(serde_json::Value::String(operation))?;
+            println!("{}", omni_server::dispatch(&home, &library, op, ttl, &out)?);
+        }
+        Command::Preview { library, recording } => {
+            let impact = omni_server::vault(&home)?.preview(&library, &recording)?;
+            println!("{}", serde_json::to_string_pretty(&impact)?);
+        }
+        Command::Delete {
+            library,
+            recording,
+            confirm,
+        } => omni_server::vault(&home)?.delete(&library, &recording, &confirm)?,
+        Command::Retention {
+            library,
+            recording,
+            audio_until,
+            text_until,
+            profile_until,
+        } => {
+            omni_server::vault(&home)?.set_retention(
+                &library,
+                &recording,
+                Retention {
+                    audio_until,
+                    text_until,
+                    profile_until,
+                },
+            )?;
+        }
+        Command::Sweep => omni_server::vault(&home)?.sweep()?,
         Command::Keygen { out } => omni_server::keygen(&home, &out)?,
         Command::Pair {
             device,
