@@ -169,52 +169,6 @@ fn delete_cancels_pending_work_and_purges_lineage() -> Result<()> {
 }
 
 #[test]
-fn expire_independent_classes_without_resurrection() -> Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let mut v = fixture(tmp.path())?;
-    derived(&mut v, tmp.path())?;
-    v.set_retention(
-        "demo",
-        "rec",
-        Retention {
-            audio_until: Some(1),
-            text_until: None,
-            profile_until: None,
-        },
-    )?;
-    let impact = v.preview("demo", "rec")?;
-    assert!(!impact.playback_available);
-    assert_eq!(
-        (impact.pcm_bytes, impact.artifacts, impact.index_entries),
-        (0, 3, 1)
-    );
-    assert!(require_audio(&v.0, "stream").is_err());
-    v.set_retention(
-        "demo",
-        "rec",
-        Retention {
-            audio_until: None,
-            text_until: None,
-            profile_until: Some(1),
-        },
-    )?;
-    assert_eq!(v.preview("demo", "rec")?.artifacts, 2);
-    v.set_retention(
-        "demo",
-        "rec",
-        Retention {
-            audio_until: None,
-            text_until: Some(1),
-            profile_until: None,
-        },
-    )?;
-    let impact = v.preview("demo", "rec")?;
-    assert_eq!((impact.artifacts, impact.index_entries), (0, 0));
-    assert!(!impact.playback_available);
-    Ok(())
-}
-
-#[test]
 fn dispatch_requires_an_exact_match_before_issuing_a_lease() -> Result<()> {
     use serde_json::json;
     let root = tempfile::tempdir()?;
@@ -291,5 +245,51 @@ fn dispatch_requires_an_exact_match_before_issuing_a_lease() -> Result<()> {
         &root.path().join("backfill"),
     )?;
     assert_eq!(backfill.adapter, "offline");
+    Ok(())
+}
+
+#[test]
+fn expire_independent_classes_without_resurrection() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut v = fixture(tmp.path())?;
+    derived(&mut v, tmp.path())?;
+    v.set_retention(
+        "demo",
+        "rec",
+        Retention {
+            audio_until: Some(1),
+            text_until: None,
+            profile_until: None,
+        },
+    )?;
+    let impact = v.preview("demo", "rec")?;
+    assert!(!impact.playback_available);
+    assert_eq!(
+        (impact.pcm_bytes, impact.artifacts, impact.index_entries),
+        (0, 3, 1)
+    );
+    assert!(require_audio(&v.0, "stream").is_err());
+    v.set_retention(
+        "demo",
+        "rec",
+        Retention {
+            audio_until: None,
+            text_until: None,
+            profile_until: Some(1),
+        },
+    )?;
+    assert_eq!(v.preview("demo", "rec")?.artifacts, 2);
+    v.set_retention(
+        "demo",
+        "rec",
+        Retention {
+            audio_until: None,
+            text_until: Some(1),
+            profile_until: None,
+        },
+    )?;
+    let impact = v.preview("demo", "rec")?;
+    assert_eq!((impact.artifacts, impact.index_entries), (0, 0));
+    assert!(!impact.playback_available);
     Ok(())
 }
