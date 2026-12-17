@@ -27,5 +27,8 @@ clang -Wall -Werror -dynamiclib -I"$NEMO/include" bridge.c -L"$B" \
   -lnemo_speech_asr_c -Wl,-rpath,"$B" -o "$NEMO_BRIDGE"
 python replay.py kanana "$DATA" "$KANA" > "$DATA/kanana.jsonl"
 python replay.py nemotron "$DATA" "$GGUF" > "$DATA/nemotron.jsonl"
-python score.py "$DATA/manifest.json" "$DATA/kanana.jsonl" "$DATA/nemotron.jsonl" > "$DATA/report.json"
+python replay.py nemotron "$DATA" "$GGUF" --switch > "$DATA/nemotron-switch.jsonl"
+python replay.py kanana "$DATA" "$KANA" --switch > "$DATA/kanana-switch.jsonl"
+python score.py "$DATA/manifest.json" "$DATA/kanana.jsonl" "$DATA/nemotron.jsonl" \
+  "$DATA/kanana-switch.jsonl" "$DATA/nemotron-switch.jsonl" > "$DATA/report.json"
 echo "Report saved to $DATA/report.json"

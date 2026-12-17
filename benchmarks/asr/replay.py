@@ -11,8 +11,10 @@ import time
 import numpy as np
 
 
-def replay(adapter, root):
+def replay(adapter, root, switch=False):
     for sample in json.loads((root / "manifest.json").read_text()):
+        if switch and sample["group"] not in ("mixed", "warmup"):
+            continue
         data = (root / (sample["sha256"] + ".pcm")).read_bytes()
         if hashlib.sha256(data).hexdigest() != sample["sha256"]:
             raise ValueError("Input checksum mismatch")
@@ -28,7 +30,7 @@ def replay(adapter, root):
         def pace(end):
             time.sleep(max(0, start + min(end, len(audio)) / 16000 - time.monotonic()))
 
-        text = adapter(audio, sample["group"], pace, observe)
+        text = adapter(audio, "switch" if switch else sample["group"], pace, observe)
         observe(text)
         elapsed = round(1000 * (time.monotonic() - start))
         print(
@@ -55,4 +57,6 @@ if __name__ == "__main__":
         from nemotron import load
     else:
         raise SystemExit("Use kanana or nemotron")
-    replay(load(Path(sys.argv[3]).resolve()), Path(sys.argv[2]))
+    if sys.argv[4:] not in ([], ["--switch"]):
+        raise SystemExit("Optional flag: --switch")
+    replay(load(Path(sys.argv[3]).resolve()), Path(sys.argv[2]), bool(sys.argv[4:]))

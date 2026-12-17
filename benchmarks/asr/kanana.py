@@ -69,6 +69,8 @@ def load(root):
             if group == "en"
             else "들리는 대로 실시간으로 받아쓰세요."
         )
+        if group == "switch":
+            prompt = "한국어와 영어를 번역하지 말고 들리는 대로 원래 언어로 실시간으로 받아쓰세요."
         messages = [
             dict(
                 role="user",

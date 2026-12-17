@@ -60,3 +60,10 @@ class Metrics(unittest.TestCase):
                 self.samples,
                 {"a": self.rows, "b": [dict(r, frames=42) for r in self.rows]},
             )
+
+    def test_switch_pairing(self):
+        control = [self.rows[0], self.rows[-1]]
+        report = compare(self.samples, {"a": self.rows}, {"a": control})
+        self.assertEqual(len(report["a"]["switch"]["clips"]), 1)
+        with self.assertRaises(ValueError):
+            compare(self.samples, {"a": self.rows}, {"a": control[:-1]})

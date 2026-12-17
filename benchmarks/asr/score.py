@@ -50,7 +50,7 @@ def summarize(rows):
     )
 
 
-def score(manifest, outputs):
+def score(manifest, outputs, groups=("ko", "en", "mixed")):
     if not manifest or manifest[0]["group"] != "warmup":
         raise ValueError("Missing warmup")
     seen = set()
@@ -78,15 +78,14 @@ def score(manifest, outputs):
             )
         rows.append(row)
     summary = {
-        group: summarize([r for r in rows if r["group"] == group])
-        for group in ("ko", "en", "mixed")
+        group: summarize([r for r in rows if r["group"] == group]) for group in groups
     }
     return dict(
         peak_rss_bytes=max(r["rss"] for r in outputs), summary=summary, clips=rows
     )
 
 
-def compare(manifest, candidates):
+def compare(manifest, candidates, controls=None):
     reports = {name: score(manifest, outputs) for name, outputs in candidates.items()}
     if (
         len(
@@ -95,13 +94,28 @@ def compare(manifest, candidates):
         != 1
     ):
         raise ValueError("Frame count mismatch")
+    if controls is not None:
+        subset = [r for r in manifest if r["group"] in ("warmup", "mixed")]
+        for name, outputs in controls.items():
+            control = score(subset, outputs, ("mixed",))
+            expected = [
+                r["frames"] for r in reports[name]["clips"] if r["group"] == "mixed"
+            ]
+            if expected != [r["frames"] for r in control["clips"]]:
+                raise ValueError("Mixed control frame count mismatch")
+            reports[name]["switch"] = control
     return reports
 
 
 if __name__ == "__main__":
     manifest = json.loads(Path(sys.argv[1]).read_text())
-    candidates = {
-        name: [json.loads(line) for line in Path(path).read_text().splitlines()]
-        for name, path in zip(("kanana", "nemotron"), sys.argv[2:], strict=True)
-    }
-    print(json.dumps(compare(manifest, candidates), indent=2))
+
+    def read(paths):
+        return {
+            name: [json.loads(line) for line in Path(path).read_text().splitlines()]
+            for name, path in zip(("kanana", "nemotron"), paths, strict=True)
+        }
+
+    print(
+        json.dumps(compare(manifest, read(sys.argv[2:4]), read(sys.argv[4:])), indent=2)
+    )

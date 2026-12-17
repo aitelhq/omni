@@ -37,7 +37,8 @@ def load(path):
 
     def decode(audio, group, pace, observe):
         stream = ptr()
-        check(start(model, b"en-US" if group == "en" else b"ko-KR", c.byref(stream)))
+        language = {"en": b"en-US", "switch": b"auto"}.get(group, b"ko-KR")
+        check(start(model, language, c.byref(stream)))
         segments = []
 
         def drain():

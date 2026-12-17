@@ -39,6 +39,12 @@ bash run.sh
 
 To reuse cached files, set the four absolute paths and rerun the last command. The benchmark overwrites its own outputs in DATA. After fixture preparation, replay and scoring can run offline. Run `python -m unittest` here for CPU-only metric tests.
 
+## Mixed-language control
+
+The primary run uses a Korean hint for mixed clips. The second run replays only the same warmup and ten mixed clips in fresh processes. Nemotron uses `auto`. Kanana receives an explicit instruction to retain both original languages without translating. The control tests sensitivity to the language setting. Keep both results visible even when the second setting performs worse. Each model's `switch` object in `report.json` contains this separate measurement.
+
+The original run on an Apple M3 Max with 64 GiB of unified memory is tracked in [issue #14](https://github.com/aitelhq/omni/issues/14) through its linked benchmark PR. The report retains per-clip hashes, frame counts, edit counts and timings. Store raw JSONL hypotheses separately.
+
 ## Interpretation
 
 Each adapter runs alone in a fresh process. Use English hints for English and Korean hints for Korean and mixed clips, including English-first pairs. Adapters receive no reference text. A monotonic clock gates input by sample position. The first-text timer starts before per-clip initialization and stops at the first nonempty decoded text (including provisional text), excluding model load. This includes leading silence. Tail latency is completion time minus source duration. Report nearest-rank p95 per group, which equals the maximum for ten samples. Count missing first text separately and exclude it from latency percentiles. Peak RSS is the process high-water mark on macOS including warmup, in bytes. It does not isolate GPU allocations.
