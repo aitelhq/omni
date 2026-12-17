@@ -1,0 +1,116 @@
+# Omni system architecture
+
+**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** No runtime or security controls are implemented yet.
+
+A phone should be able to keep recording while a GPU server restarts. Replacing a Korean speech model should leave the original recording and any speaker corrections intact. Adding a camera should require a capture adapter and a processor, with no change to how a user grants access or deletes a recording.
+
+## Deployment
+
+Keep one repository. Start with a capture app, a modular server and isolated worker processes. The server owns policy and durable state. Workers can run on the same Mac or on a separate GPU host. Each box inside the server is a code boundary and can share a process.
+
+```mermaid
+flowchart LR
+    Phone["Capture device"] -->|Authenticated stream| Ingest
+    UI["Timeline client"] -->|User session| API
+    subgraph Server["Omni server"]
+        Ingest["Ingest"] --> Records["Recordings and time ranges"]
+        Records --> Jobs["Job dispatcher"]
+        API["Query and playback API"] --> Records
+        API --> People["People and corrections"]
+        API --> Search["Search index"]
+        Jobs --> Results["Result validation"]
+        Results --> Search
+        Results --> People
+        Policy["Access and retention policy"] -.-> Ingest
+        Policy -.-> API
+        Policy -.-> Jobs
+        Policy -.-> Results
+    end
+    Records --> Media["Encrypted media store"]
+    Jobs -->|Scoped input| Workers["Replaceable processors"]
+    Workers -->|Timed results| Results
+```
+
+Use a local directory for media and PostgreSQL for metadata, jobs and search initially. Keep object storage behind the same media interface. A durable job table lets one server recover unfinished work after a restart. A separate message broker is optional. Only the server needs database credentials.
+
+## Module boundaries
+
+| Module | Responsibility | Access limit |
+| --- | --- | --- |
+| Capture | Read a sensor, show recording state, buffer and retry | Upload to its own session and read its acknowledgements |
+| Ingest | Authenticate the device, validate frames, enforce quotas and commit chunks | Append to authorized streams. No history browsing |
+| Records | Track source objects, sample ranges, gaps and derived artifacts | Mediate media reads. Never return storage credentials |
+| Dispatcher | Schedule work, lease ranges and retry failures | Assign only permitted input types and time ranges |
+| Processors | Produce transcripts, speaker turns, embeddings or other derived data | Read assigned input and submit a typed result for that job |
+| People | Compare opted-in profiles, record uncertain groups and preserve human edits | Match within one library and its consent scope |
+| Query API | Authorize search, playback, edits and deletion | Check each object and action, including previews and exports |
+| Policy | Enforce device grants, consent, retention and revocation | Record decisions without copying media or transcript text into logs |
+
+A library is an access boundary. A recording belongs to one library and contains one or more streams. The server derives the library from an authenticated grant. It rejects conflicting identifiers from a client.
+
+## Capture contract
+
+Use a versioned envelope for all sensors. Keep codec details in the stream descriptor. A phone can use a TLS WebSocket over a LAN or Tailscale. Preserve the device sample rate and channels. Resample only the worker's input copy.
+
+Example PCM chunk header followed by a binary payload of 100 ms of mono audio. The server issues the recording and stream IDs when capture starts.
+
+```json
+{
+  "version": 1,
+  "recording_id": "rec_42",
+  "stream_id": "mic_1",
+  "sequence": 12,
+  "media_type": "audio/pcm",
+  "encoding": "s16le",
+  "sample_rate_hz": 48000,
+  "channels": 1,
+  "start_sample": 57600,
+  "sample_count": 4800,
+  "payload_bytes": 9600
+}
+```
+
+1. Validate the negotiated format, size, sequence and time range before accepting bytes. Reject unsupported major versions. Establish a new stream on format changes.
+2. Commit the media and its metadata before acknowledging durable receipt. Reconcile orphaned objects after a crash. A repeated stream ID and sequence with identical content is safe to acknowledge again. Reject conflicting content.
+3. Return the contiguous acknowledged sequence and any missing ranges. The device keeps an encrypted, bounded buffer and resends missing chunks after reconnecting. Report buffer overflow as a visible gap. Never synthesize silence to hide loss.
+4. Run transcription and diarization independently on overlapping windows. Show provisional text immediately and revise speaker assignments by source range. Finalize from durable audio after an interruption. A slow worker must never block capture.
+
+Use sample offsets for audio alignment and an explicit mapping to the recording clock for other sensors. Images use capture timestamps and media references. They do not need PCM fields.
+
+## Replaceable processing
+
+Each adapter declares its input types, output schema version, supported languages, streaming capability, hardware requirements and model revision. The server selects a compatible adapter by configuration. An offline adapter can backfill recordings. It cannot satisfy a live transcription request.
+
+A job contains an opaque ID, source range, operation, model revision and a short-lived lease. The server streams the authorized bytes to the worker. The queue holds references only. Validate the lease, library, result type, source bounds and deletion state before committing any result.
+
+- **Transcription** returns timestamped text revisions. Evaluate Korean CER, English WER and mixed-language examples separately.
+- **Diarization** returns recording-local speaker IDs and possibly overlapping turns. Measure diarization error separately from transcription.
+- **Voice matching** accepts only eligible single-speaker spans. A recording-local speaker label never grants permission to keep a voice profile. Leave uncertain matches unlinked.
+- **Future processors** can add OCR or summaries through new result types. An OCR worker has no reason to read audio or voice profiles.
+
+Key derived outputs by source range, operation, model revision and configuration digest. Deduplicate retries and track the active revision. Keep user names, merges, splits and corrections separately from model output. Reprocessing must preserve those edits and flag ambiguous mappings for review.
+
+## Security and data lifecycle
+
+Assume a lost phone, an untrusted network peer and a compromised processor. The host running a worker can see the plaintext assigned to it. Run sensitive jobs only on hosts the operator trusts.
+
+- Pair devices with individual revocable credentials in platform secure storage. Require authenticated TLS even on a private network. Revocation closes active streams and blocks replay. Keep user sessions separate from upload grants.
+- Deny access by default. Scope worker credentials to one job, operation, range and expiry. Isolate adapters in separate processes with restricted filesystem access, no database access and outbound traffic limited to the server. Provision verified model files separately.
+- Encrypt media, metadata volumes, indexes and backups at rest. Keep keys outside the data directory and repository. Exclude raw audio, voice vectors, tokens and transcript text from telemetry.
+- Show a persistent recording indicator and provide immediate pause and stop. Do not retain cross-recording voice profiles by default. Require participant opt-in before persisting a profile or matching across sessions. If eligibility is unclear, keep labels local to the recording.
+- Maintain independent retention policies for audio, transcripts and profiles. Track source references for clips, embeddings, summaries and index entries. When audio expires, disable playback and show that the source expired on any separately retained transcript.
+- For a full deletion, preview affected objects, revoke reads, cancel jobs and mark the source deleted before purging derived copies. Reject late writes. Rebuild shared profiles from remaining eligible sources or remove them. On consent withdrawal, remove the affected profile and matches. Expire backup copies on a documented schedule and reapply deletion records before serving a restore.
+
+Design references include [NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final) and the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+
+## Foundation acceptance checks
+
+| Scenario | Expected evidence |
+| --- | --- |
+| Disconnect the phone, restart the server and replay chunks | Each range appears once. Missing audio is visible |
+| Stop the GPU worker during capture | Durable receipt continues and processing resumes from the last committed range |
+| Swap a live model on the same bilingual fixture | Compare error rates and p95 time to first text and final speaker assignment on the same hardware |
+| Use a device credential for playback or a worker lease for another library | Both requests fail without leaking metadata |
+| Revoke a device during an upload | The stream closes and reconnect fails |
+| Process a conversation without profile consent | Speaker turns exist only within the recording. No persistent voice profile exists |
+| Delete a recording while a job runs, then restore a backup | Late results are rejected and deleted content stays unavailable after restore |

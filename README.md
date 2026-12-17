@@ -7,6 +7,12 @@ Omni is a self-hosted project for finding your way back to a moment through the 
 > **Project status**
 > Omni is in the design stage. This repository describes the system. There is no runnable app or server yet.
 
+## System architecture
+
+Omni separates capture, storage, processing and access. The capture device can upload audio without browsing past recordings. The server manages permissions and retention. Workers on a Mac or GPU host receive only the input assigned to their job. You can switch speech models without changing the capture app.
+
+See the [system architecture](docs/architecture.md) for module boundaries, the streaming protocol, security controls and recovery tests.
+
 ## Find the moment
 
 > “When did Mina say we could ship?”
@@ -17,7 +23,7 @@ That’s the experience we’re designing for. Every search result should lead b
 
 ## From microphone to timeline
 
-The phone handles capture. A GPU server you control runs speech recognition and speaker identification. The design keeps audio and inference on your own infrastructure, with no external AI APIs required.
+The phone handles capture. A Mac or GPU server you control runs speech recognition and speaker identification. The design keeps audio and inference on your own infrastructure, with no external AI APIs required.
 
 ```mermaid
 flowchart LR
@@ -25,8 +31,9 @@ flowchart LR
     subgraph localnet ["Your infrastructure"]
         B --> C["Transcription"]
         B --> D["Speaker diarization"]
-        D --> E["Voice matching"]
-        C --> F["Conversation timeline"]
+        D -->|With opt-in| E["Voice matching"]
+        D --> F["Conversation timeline"]
+        C --> F
         E --> F
         F --> G["Search and playback"]
     end
