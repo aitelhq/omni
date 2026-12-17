@@ -1,6 +1,6 @@
 # Omni system architecture
 
-**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The workspace implements local startup, [authenticated audio ingest](ingest.md), encrypted storage and replay. User sessions, inference and retention controls remain design targets.
+**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The workspace implements local startup, [authenticated audio ingest](ingest.md), encrypted storage and replay. The [worker and retention guide](deployment.md) describes the current job queue, scoped access and live deletion. User sessions and model inference remain design targets.
 
 A phone should be able to keep recording while a GPU server restarts. Replacing a Korean speech model should leave the original recording and any speaker corrections intact. Adding a camera should require a capture adapter and a processor, with no change to how a user grants access or deletes a recording.
 
@@ -13,9 +13,9 @@ Use a single Cargo workspace. Share protocol types, buffering and recovery logic
 | [omni-protocol](../crates/omni-protocol/src/lib.rs) | Serde wire types and stateless PCM validation, independent of platform APIs | Initial implementation |
 | omni-core | Recording state, time ranges and retry rules | Planned |
 | omni-capture | Audio adapters, local buffering and device uploads | Planned |
-| omni-storage | Media and database interfaces | SQLite metadata, SQLCipher capture store and encrypted replay queue |
-| omni-server | Ingest, access policy, queries and job dispatch | Local control and optional TLS WebSocket ingest |
-| omni-cli | Configuration and process entry points | Lifecycle, device grants, backup and restore |
+| omni-storage | Media and database interfaces | SQLite metadata, encrypted capture, replay, durable jobs and artifact lineage |
+| omni-server | Ingest, access policy, queries and job dispatch | Local control, TLS ingest, scoped worker endpoints and retention sweeps |
+| omni-cli | Configuration and process entry points | Lifecycle, device grants, snapshots, dispatch and deletion controls |
 
 Keep dependencies directed toward the shared types. Capture must never depend on server storage or inherit server credentials. The server uses Tokio, Axum, rustls and rusqlite with SQLCipher. Evaluate CPAL for desktop audio.
 
@@ -169,6 +169,8 @@ The server holds an exclusive file lock per profile. Status checks that lock and
 SQLite migrations run in an immediate transaction using `user_version`. Newer schemas fail closed. Composite keys enforce library ownership. Each sequence identifies one half-open sample range within its stream. SQLite integers are signed 64-bit values. Out-of-range protocol counters fail persistence. The original metadata schema is separate from the [encrypted capture database](ingest.md#encryption-and-recovery-boundaries). Each device belongs to one library. Capture sessions refer to that device, and each chunk stores PCM and sample bounds together.
 
 ## Replaceable processing
+
+The current CLI assigns one leased range at a time. A checksum worker verifies the full path without a model. Capability negotiation and the following model adapters are design targets.
 
 Each adapter declares its input types, output schema version, supported languages, streaming capability, hardware requirements and model revision. The server selects a compatible adapter by configuration. An offline adapter can backfill recordings. It cannot satisfy a live transcription request.
 

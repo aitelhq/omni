@@ -131,8 +131,18 @@ pub fn keygen(home: &Path, out: &Path) -> Result<()> {
     omni_storage::capture::new_key(&external(home, out)?)
 }
 
-fn vault(home: &Path) -> Result<Vault> {
+pub fn vault(home: &Path) -> Result<Vault> {
     Vault::open(&home.join("data/capture.db"), &key(home)?)
+}
+
+pub fn dispatch(
+    home: &Path,
+    library: &str,
+    op: omni_storage::capture::jobs::Operation,
+    ttl: u32,
+    file: &Path,
+) -> Result<String> {
+    vault(home)?.lease(library, op, ttl, &external(home, file)?)
 }
 
 pub fn pair(home: &Path, device: &str, library: &str, quota: u64, out: &Path) -> Result<()> {

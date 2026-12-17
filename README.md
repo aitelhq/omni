@@ -5,7 +5,7 @@
 Omni is a self-hosted project for finding your way back to a moment through the people, words, and files you remember. It starts with conversations. The same timeline can bring together a recording, a whiteboard photo, and the document you were discussing.
 
 > **Project status**
-> Omni is in early development. The CLI and server support upload-only device grants, TLS WebSocket ingest, encrypted PCM storage and replay. Microphone apps, user sessions, AI processing and playback are planned.
+> Omni is in early development. The CLI and server support upload-only device grants, TLS WebSocket ingest, encrypted PCM storage, replay, scoped worker jobs and retention controls. Microphone apps, user sessions, AI processing and playback are planned.
 
 ## Audio capture comes first
 
@@ -46,6 +46,10 @@ curl http://127.0.0.1:8787/health
 ```
 
 On Windows use `target\debug\omni.exe`. The default data directory is `~/.omni`. Set `OMNI_HOME` or pass `--home PATH` consistently for all commands to isolate a profile. Use a private, writable local directory. Startup creates missing directories and migrates `data/omni.db`. Change `listen` in `config.json` while stopped to choose a different loopback port. Only the health endpoint is exposed by default. See [encrypted audio ingest](docs/ingest.md) for device pairing, TLS configuration, backup and recovery. Keep real recordings and personal data out of this development build.
+
+### Workers and deployment
+
+The [deployment guide](docs/deployment.md) covers native builds, non-root containers, short-lived worker grants and deletion previews. Run the offline check to test capture, container replacement and an isolated checksum worker without a GPU or model.
 
 ### Development
 
