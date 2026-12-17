@@ -7,6 +7,16 @@ Omni is a self-hosted project for finding your way back to a moment through the 
 > **Project status**
 > Omni is in early development. The Rust workspace includes a loopback health server, a CLI, SQLite metadata storage and a PCM decoder. Recording, network ingest, user authentication, AI processing and playback are planned.
 
+## Audio capture comes first
+
+The first collector will record microphone audio on **Android, iOS (iPhone), macOS, Windows and Linux**. These are development targets. No capture app is available yet.
+
+Select a built-in or external microphone, check the active input and recording indicator, and pause or stop locally. The planned client streams PCM over TLS, keeps a bounded encrypted buffer while offline and retries missing ranges. Background recording depends on the OS and device. Interruptions must be visible.
+
+The server will store recordings with optional lossless FLAC compression. The collector runs without AI models. Separate workers will handle transcription and speaker analysis later. Images, video and screen capture are outside the first collector's scope.
+
+See the [capture design and device checks](docs/architecture.md#audio-capture) and [Audio Capture milestone](https://github.com/aitelhq/omni/milestone/4).
+
 ## System architecture
 
 Rust is the core language for capture, the streaming protocol, storage, the server and the CLI. The design keeps Python inference workers and the TypeScript web client independent of the Rust core. The capture device can upload audio without browsing past recordings. The server manages permissions and retention. Workers on a Mac or GPU host receive only the input assigned to their job. You can switch speech models without changing the capture app.
@@ -15,7 +25,7 @@ See the [system architecture](docs/architecture.md) for module boundaries, the s
 
 ### Installation goals
 
-The plan is to distribute a standalone Rust server with an embedded web client and SQLite for Linux, macOS and Windows. A Raspberry Pi can run just the capture agent. Install speech models on a compatible worker separately. See [portable installation](docs/architecture.md#portable-installation) for proposed platforms and release criteria. No installers are available yet.
+The plan is to distribute a standalone Rust server with an embedded web client and SQLite for Linux, macOS and Windows. Raspberry Pi Zero 2 W is an additional Linux ARM64 test target. Install speech models on a compatible worker separately. See [portable installation](docs/architecture.md#portable-installation) for proposed platforms and release criteria. No installers are available yet.
 
 ### Run locally
 
@@ -61,11 +71,11 @@ That’s the experience we’re designing for. Every search result should lead b
 
 ## From microphone to timeline
 
-The phone handles capture. A Mac or GPU server you control runs speech recognition and speaker identification. The design keeps audio and inference on your own infrastructure, with no external AI APIs required.
+A mobile or desktop client handles capture. A Mac or GPU server you control runs speech recognition and speaker identification. The design keeps audio and inference on your own infrastructure, with no external AI APIs required.
 
 ```mermaid
 flowchart LR
-    A["Phone microphone"] -->|Encrypted audio stream| B["Audio receiver"]
+    A["Mobile or desktop microphone"] -->|Encrypted audio stream| B["Audio receiver"]
     subgraph localnet ["Your infrastructure"]
         B --> C["Transcription"]
         B --> D["Speaker diarization"]
@@ -78,7 +88,7 @@ flowchart LR
 ```
 
 - **Capture** — Preserve the microphone’s native audio quality where the device allows it. Stream PCM over a local network or Tailscale.
-- **Recovery** — Buffer audio on the phone during a connection loss. When the phone reconnects, send only the missing intervals.
+- **Recovery** — Buffer encrypted audio on the device during a connection loss. On reconnect, send only the missing intervals.
 - **Transcription** — Show Korean and English speech as it arrives, with timestamps and speaker labels.
 
 ## Group voices now, add names later
