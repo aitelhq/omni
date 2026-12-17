@@ -13,6 +13,10 @@ Omni separates capture, storage, processing and access. The capture device can u
 
 See the [system architecture](docs/architecture.md) for module boundaries, the streaming protocol, security controls and recovery tests.
 
+### Installation goals
+
+The plan is to distribute a standalone Go server with an embedded web client and SQLite for Linux, macOS and Windows. A Raspberry Pi can run just the capture agent. Install speech models on a compatible worker separately. See [portable installation](docs/architecture.md#portable-installation) for proposed platforms and release criteria. No installers are available yet.
+
 ## Find the moment
 
 > “When did Mina say we could ship?”

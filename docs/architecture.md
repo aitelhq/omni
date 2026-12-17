@@ -31,7 +31,32 @@ flowchart LR
     Workers -->|Timed results| Results
 ```
 
-Use a local directory for media and PostgreSQL for metadata, jobs and search initially. Keep object storage behind the same media interface. A durable job table lets one server recover unfinished work after a restart. A separate message broker is optional. Only the server needs database credentials.
+Use a local directory for media. The standalone profile uses embedded SQLite for metadata and durable jobs. The managed profile can use PostgreSQL through the same server interfaces. Keep search behind a separate interface and test Korean and English queries on both profiles. Keep object storage behind the same media interface. A durable job table lets one server recover unfinished work after a restart. A separate message broker is optional. Only the server needs database credentials.
+
+## Portable installation
+
+**Proposed targets, pending device tests.** Install by role. A capture device should need neither a database service nor an inference runtime. A server should accept recordings before any models are installed.
+
+| Role | Proposed implementation | Distribution target |
+| --- | --- | --- |
+| Server and CLI | Go, embedded web assets and SQLite | Native archives for Linux, macOS and Windows on x86-64 and ARM64. Optional multi-architecture Linux container |
+| Desktop and edge capture | Go agent with platform audio adapters | Native packages for the same targets, including Raspberry Pi OS 64-bit on Zero 2 W with a compatible microphone |
+| Mobile capture | Swift on iOS and Kotlin on Android | Platform apps sharing the capture protocol and conformance fixtures |
+| Inference | Python reference worker or another compatible executable | Separate versioned CPU, Apple Silicon or NVIDIA packages where supported by the model |
+| Web client | TypeScript compiled to static assets | Served by the server without a Node.js runtime on the host |
+
+### Installation contract
+
+- Publish a server executable per OS and CPU architecture. Bundle the web client and database driver. Require no compiler, Docker, Python, Node.js or external database for standalone use. Keep mutable state outside the installation directory.
+- Package native audio dependencies separately from the server. Document microphone permissions, system libraries and supported capture formats per OS. Never assume a successful cross-build proves microphone access.
+- Bind to loopback on first launch. For remote capture, explicitly configure a private listener, establish TLS trust and pair the device. Run each role with the minimum OS privileges it needs.
+- Ship signed release manifests with artifact checksums. Support offline installation from a verified bundle. Keep inference runtimes and model weights optional. Record model origin, license, digest, language coverage and hardware requirements. Verify compatibility and available storage before activating a pack. Preserve the previous working version on failure.
+- Keep recognition languages independent of the host locale. A user can add Korean or English support on a compatible worker without reinstalling the capture app. Report unsupported language or hardware combinations explicitly. Never fall back to a cloud provider automatically.
+- Keep SQLite on local storage with the server as its sole owner. Remote workers always use the job protocol. Test backup and restore before schema upgrades. Document migration between storage profiles before advertising it.
+
+### Release criteria
+
+Track build, clean installation, offline startup and hardware verification separately for each OS, architecture and role. Publish only tested combinations as supported. For the server, ingest and replay a fixture after a restart without internet access or an installed worker. For capture, test a real microphone, permission denial, disconnect recovery and bounded memory on the target device. On mobile, include screen lock and audio interruptions. For inference, test model installation and rollback on each advertised backend.
 
 ## Module boundaries
 
