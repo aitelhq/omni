@@ -1,0 +1,37 @@
+name: Research proposal
+description: Propose an experiment, model comparison, or benchmark.
+labels:
+- research
+body:
+- type: markdown
+  attributes:
+    value: '**This issue is public.** Do not post private recordings, transcripts, voiceprints, credentials, or personal information.
+      Use synthetic examples and redact logs.'
+- type: textarea
+  id: question
+  attributes:
+    label: Research question
+    description: What decision would this experiment inform?
+  validations:
+    required: true
+- type: textarea
+  id: method
+  attributes:
+    label: Method and baseline
+    description: Describe the setup, comparison, and data you have permission to use.
+  validations:
+    required: true
+- type: textarea
+  id: metrics
+  attributes:
+    label: Evaluation criteria
+    description: Which metrics and thresholds would change the decision?
+  validations:
+    required: true
+- type: textarea
+  id: resources
+  attributes:
+    label: Resources and constraints
+    description: List relevant hardware, model licenses, and reproducibility notes.
+  validations:
+    required: false

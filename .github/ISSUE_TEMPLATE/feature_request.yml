@@ -1,0 +1,37 @@
+name: Feature request
+description: Describe a problem and what a successful solution would look like.
+labels:
+- feature
+body:
+- type: markdown
+  attributes:
+    value: '**This issue is public.** Do not post private recordings, transcripts, voiceprints, credentials, or personal information.
+      Use synthetic examples and redact logs.'
+- type: textarea
+  id: problem
+  attributes:
+    label: Problem
+    description: Who is affected, and what are they trying to do?
+  validations:
+    required: true
+- type: textarea
+  id: outcome
+  attributes:
+    label: Desired outcome
+    description: Describe the workflow and how you would verify it works.
+  validations:
+    required: true
+- type: textarea
+  id: alternatives
+  attributes:
+    label: Alternatives
+    description: What have you tried or considered?
+  validations:
+    required: false
+- type: textarea
+  id: privacy
+  attributes:
+    label: Privacy considerations
+    description: Would this change what is captured, stored, shared, or deleted?
+  validations:
+    required: false
