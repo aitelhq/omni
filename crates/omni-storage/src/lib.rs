@@ -1,5 +1,7 @@
 //! Library-scoped SQLite metadata. Source ranges use an exclusive end.
 #![forbid(unsafe_code)]
+pub mod capture;
+pub mod spool;
 use rusqlite::{Connection, Result, TransactionBehavior, params};
 use std::path::Path;
 
