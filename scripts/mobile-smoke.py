@@ -99,17 +99,18 @@ with tempfile.TemporaryDirectory(prefix="omni-fixture-") as wd:
             adb("reverse", port, port)
 
         def launch(phase):
-            config = json.dumps(
-                dict(
+            params = dict(run=run_id, phase=phase)
+            if ios or phase == "offline":
+                params.update(
                     url=url,
-                    phase=phase,
-                    run=run_id,
                     token=(r / "token").read_text().strip(),
                     pem=(
                         r / ("untrusted.pem" if phase == "offline" else "cert.pem")
                     ).read_text(),
                 )
-            )
+            if not ios and phase == "offline":
+                params["trusted"] = (r / "cert.pem").read_text()
+            config = json.dumps(params)
             if ios:
                 (docs / "receipt").unlink(missing_ok=True)
                 (docs / "fixture.json").write_text(config)

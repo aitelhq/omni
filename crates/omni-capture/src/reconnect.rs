@@ -33,7 +33,7 @@ fn lost_ack_reconnect_skips_committed_audio_and_keeps_the_clock_anchor() {
         let mut origin = None;
         let stream = "4".repeat(64);
         let recording = "5".repeat(64);
-        for seq in 0..2_u64 {
+        for seq in 0..3_u64 {
             let start = Instant::now();
             let tcp = loop {
                 match listener.accept() {
@@ -88,10 +88,21 @@ fn lost_ack_reconnect_skips_committed_audio_and_keeps_the_clock_anchor() {
         .unwrap();
     client.push(vec![0; 960]).unwrap();
     client.push(vec![1; 960]).unwrap();
+    // Let the uploader drain and close its idle socket. A later write must
+    // wake the same client and resume the stream without polling.
+    for _ in 0..500 {
+        if client.status().acknowledged == 2 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.status().acknowledged, 2);
+    thread::sleep(Duration::from_millis(1200));
+    client.push(vec![2; 960]).unwrap();
     client.stop();
     peer.join().unwrap();
     for _ in 0..200 {
-        if client.status().acknowledged == 2 {
+        if client.status().acknowledged == 3 {
             break;
         }
         thread::sleep(Duration::from_millis(10));
@@ -100,6 +111,6 @@ fn lost_ack_reconnect_skips_committed_audio_and_keeps_the_clock_anchor() {
     let state = client.status();
     assert_eq!(
         (state.acknowledged, state.pending_bytes, state.lost_us),
-        (2, 0, 0)
+        (3, 0, 0)
     );
 }

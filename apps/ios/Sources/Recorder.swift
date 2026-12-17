@@ -46,6 +46,7 @@ final class Recorder: ObservableObject {
     @Published var paired = false
 
     private let audio = AVAudioSession.sharedInstance()
+    private var tap: AudioTap?
     private var engine: AVAudioEngine?
     private var client: Capture?
     private var routeID: String?
@@ -112,17 +113,10 @@ final class Recorder: ObservableObject {
             let source = Source(device: input.portName, rate: UInt32(fmt.sampleRate), channels: UInt16(channels), conversion: "f32 to s16le")
             try client.start(source: source)
             engine = device
-            node.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buffer, _ in
-                guard let floats = buffer.floatChannelData else { return }
-                var pcm = Data(capacity: Int(buffer.frameLength) * channels * 2)
-                for frame in 0..<Int(buffer.frameLength) {
-                    for ch in 0..<channels {
-                        let sample = floats[ch][frame]
-                        var value = Int16(clamping: Int(max(-1, min(1, sample.isFinite ? sample : 0)) * 32768)).littleEndian
-                        withUnsafeBytes(of: &value) { pcm.append(contentsOf: $0) }
-                    }
-                }
-                do { try client.push(pcm: pcm) }
+            let inputTap = AudioTap(client: client, format: fmt)
+            tap = inputTap
+            node.installTap(onBus: 0, bufferSize: 2048, format: fmt) { @Sendable [weak self] buffer, _ in
+                do { try inputTap.submit(buffer) }
                 catch {
                     Task { @MainActor in
                         if self?.generation == sessionID { self?.stop("Capture interrupted. Check the queue.") }
@@ -137,6 +131,8 @@ final class Recorder: ObservableObject {
 
     func stop(_ reason: String = "Stopped") {
         generation = UUID()
+        tap?.invalidate()
+        tap = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil

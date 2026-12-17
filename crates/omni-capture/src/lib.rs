@@ -120,6 +120,7 @@ pub struct Capture {
     state: Arc<Shared>,
     tx: Mutex<Option<mpsc::SyncSender<Packet>>>,
     writer: Mutex<Option<thread::JoinHandle<()>>>,
+    wake: mpsc::SyncSender<()>,
 }
 
 #[uniffi::export]
@@ -135,6 +136,9 @@ impl Capture {
             .store(db.bytes().map_err(|_| CaptureError::Storage)?, SeqCst);
         let (tx, rx) = mpsc::sync_channel::<Packet>(64);
         let shared = state.clone();
+        // Coalesce writes without polling SQLite while the microphone is idle.
+        let (wake, ready) = mpsc::sync_channel(1);
+        let committed = wake.clone();
         let writer = thread::spawn(move || {
             for packet in rx {
                 shared.bytes.fetch_add(packet.pcm.len() as u64, SeqCst);
@@ -147,17 +151,20 @@ impl Capture {
                     shared.bytes.fetch_sub(packet.pcm.len() as u64, SeqCst);
                     shared.lost.fetch_add(packet.duration(), SeqCst);
                     shared.failure.lock().unwrap().get_or_insert(e);
+                } else {
+                    let _ = committed.try_send(());
                 }
                 shared.queued.fetch_sub(1, SeqCst);
             }
         });
         let shared = state.clone();
-        thread::spawn(move || uplink::pump(&mut upload, &shared));
+        thread::spawn(move || uplink::pump(&mut upload, &shared, ready));
         Ok(Arc::new(Self {
             run: Mutex::new(None),
             state,
             tx: Mutex::new(Some(tx)),
             writer: Mutex::new(Some(writer)),
+            wake,
         }))
     }
 
@@ -252,6 +259,7 @@ impl Capture {
     }
     pub fn shutdown(&self) {
         self.state.closed.store(true, SeqCst);
+        let _ = self.wake.try_send(());
         self.stop();
         self.tx.lock().unwrap().take();
         if let Some(writer) = self.writer.lock().unwrap().take() {

@@ -143,14 +143,22 @@ fn transfer(q: &Queue, link: &mut Option<Link>, p: &Packet) -> Internal<String> 
     Ok(l.binding.recording.clone())
 }
 
-pub(super) fn pump(q: &mut Queue, state: &Shared) {
+pub(super) fn pump(q: &mut Queue, state: &Shared, ready: mpsc::Receiver<()>) {
     let mut link = None;
     let mut retry = 1;
     while !state.closed.load(SeqCst) {
         let (row, p) = match q.front() {
             Ok(Some(packet)) => packet,
             Ok(None) => {
-                thread::sleep(Duration::from_millis(20));
+                // Keep a connection warm across adjacent audio callbacks. A
+                // stopped client releases the socket and sleeps until a write.
+                if link.is_some() && ready.recv_timeout(Duration::from_secs(1)).is_ok() {
+                    continue;
+                }
+                link = None;
+                if ready.recv().is_err() {
+                    return;
+                }
                 continue;
             }
             Err(_) => {

@@ -8,7 +8,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Build
 import uniffi.omni_capture.Capture
-import uniffi.omni_capture.Settings
 import uniffi.omni_capture.Source
 
 class RecorderService : Service() {
@@ -18,11 +17,11 @@ class RecorderService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private var task:Thread?=null
+    private val inputLock = Any()
     @Volatile private var audio:AudioRecord?=null
     @Volatile private var capturing=false
     @Volatile private var paused=false
-    private var interrupted=false
+    @Volatile private var interrupted=false
     override fun onBind(intent:Intent?):IBinder?=null
 
     private fun notification(text:String): Notification {
@@ -53,7 +52,7 @@ class RecorderService : Service() {
         message="Starting microphone"
         startForeground(1,notification(message))
         val selected=intent.getIntExtra("device",0)
-        task=Thread { record(selected, request) }.also {it.start()}
+        Uploads.executor.execute { if (capturing) record(selected, request) }
         return START_NOT_STICKY
     }
 
@@ -61,12 +60,9 @@ class RecorderService : Service() {
         var client:Capture?=null
         var recorder:AudioRecord?=null
         try {
-            val secret = Profile.resolve(this, request)
-            val capture=Capture(Settings(noBackupFilesDir.absolutePath,request.endpoint,
-                secret,request.ca,268435456uL))
-            client=capture
-            // Never replace the working credentials after a failed spool unlock.
-            Profile.save(this,request.token,request.endpoint,request.ca)
+            val capture = Uploads.open(applicationContext, request)
+            client = capture
+            if (!capturing) return
             val manager=getSystemService(AudioManager::class.java)
             val preferred=manager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull{it.id==selected}
             check(selected==0 || preferred!=null)
@@ -76,9 +72,11 @@ class RecorderService : Service() {
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).build()
             recorder=device
             if(preferred!=null) check(device.setPreferredDevice(preferred))
-            if (!capturing) return
-            audio=device
-            device.startRecording()
+            synchronized(inputLock) {
+                if (!capturing) return
+                audio = device
+                device.startRecording()
+            }
             check(device.recordingState==AudioRecord.RECORDSTATE_RECORDING)
             val route=checkNotNull(device.routedDevice)
             check(selected==0 || selected==route.id)
@@ -91,11 +89,12 @@ class RecorderService : Service() {
                 if(!capturing) break
                 check(size>0 && device.routedDevice?.id==route.id)
                 if(Build.VERSION.SDK_INT>=29) check(device.activeRecordingConfiguration?.isClientSilenced!=true)
-                capture.push(bytes.copyOf(size))
-                val status=capture.status()
-                check(status.failure==null)
-                message="● Recording · $info\n${status.pendingBytes} bytes pending · ${status.acknowledged} stored" +
-                    if(status.offline) " · Offline" else ""
+                val packet = bytes.copyOf(size)
+                synchronized(inputLock) {
+                    if (!capturing) return
+                    capture.push(packet)
+                    message="● Recording · $info"
+                }
             }
         } catch (_:Exception) {
             if(capturing) {
@@ -103,20 +102,22 @@ class RecorderService : Service() {
                 message="Interrupted. Check the route, certificate, queue and permissions before restarting."
             }
         } finally {
-            audio=null
-            runCatching{recorder?.stop()}
-            recorder?.release()
+            synchronized(inputLock) {
+                audio = null
+                runCatching { recorder?.stop() }
+                recorder?.release()
+            }
             if (paused) client?.pause() else client?.stop()
-            client?.shutdown()
-            client?.close()
-            if (capturing) main.post{stopSelf()}
+            if (capturing) main.post { if (capturing) stopSelf() }
         }
     }
 
     override fun onDestroy() {
-        capturing=false
-        running=false
-        runCatching{audio?.stop()}
+        synchronized(inputLock) {
+            capturing = false
+            runCatching { audio?.stop() }
+        }
+        running = false
         if (!interrupted) message=if(paused) "Paused · Tap Resume" else "Stopped"
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

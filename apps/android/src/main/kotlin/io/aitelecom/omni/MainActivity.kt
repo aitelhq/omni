@@ -69,7 +69,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private val refresh = object : Runnable {
         override fun run() {
-            status.text = RecorderService.message
+            status.text = RecorderService.message + Uploads.summary()
             handler.postDelayed(this,500)
         }
     }
@@ -136,6 +136,9 @@ class MainActivity : Activity() {
         }
         button("Pause") { if(RecorderService.running) startService(Intent(this,RecorderService::class.java).setAction("pause")) }
         button("Stop") { stopService(Intent(this,RecorderService::class.java)) }
+        button("Send pending audio · saved profile") {
+            if (!RecorderService.running) Uploads.retry(applicationContext)
+        }
         setContentView(ScrollView(this).apply {addView(panel)})
     }
 }
@@ -146,11 +149,25 @@ private fun syntheticUpload(ctx: Context) {
     val input = java.io.File(dir, "fixture.json")
     val config = org.json.JSONObject(input.readText())
     input.delete()
-    val client = uniffi.omni_capture.Capture(uniffi.omni_capture.Settings(
-        java.io.File(dir, "synthetic-" + java.util.UUID.fromString(config.getString("run"))).absolutePath, config.getString("url"),
-        config.getString("token"), config.getString("pem"), 1000000uL))
+    val run = java.util.UUID.fromString(config.getString("run"))
+    val isolated = object : android.content.ContextWrapper(ctx) {
+        override fun getNoBackupFilesDir() = java.io.File(dir, "synthetic-$run")
+        override fun getSharedPreferences(name: String, mode: Int) =
+            ctx.getSharedPreferences("synthetic-$run-$name", mode)
+    }
+    val offline = config.getString("phase") == "offline"
+    val client = if (offline) {
+        Profile.save(isolated, config.getString("token"), config.getString("url"), config.getString("trusted"))
+        uniffi.omni_capture.Capture(uniffi.omni_capture.Settings(
+            isolated.noBackupFilesDir.absolutePath, config.getString("url"),
+            config.getString("token"), config.getString("pem"), 1000000uL))
+    } else {
+        check(!config.has("token"))
+        check(ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+        Uploads.resumeSaved(isolated)
+    }
     try {
-        if (config.getString("phase") == "offline") {
+        if (offline) {
             val source = uniffi.omni_capture.Source("Fixture", 24000u, 1u, "PCM16")
             client.start(source)
             client.pause()
@@ -178,5 +195,12 @@ private fun syntheticUpload(ctx: Context) {
             Thread.sleep(50)
         }
         error("Synthetic upload timed out")
-    } finally { client.shutdown() }
+    } finally {
+        if (offline) {
+            client.shutdown()
+            client.close()
+        } else {
+            Profile.prefs(isolated).edit().clear().commit()
+        }
+    }
 }

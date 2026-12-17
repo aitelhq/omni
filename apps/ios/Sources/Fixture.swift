@@ -1,5 +1,5 @@
 #if DEBUG && targetEnvironment(simulator)
-import Foundation
+import AVFoundation
 
 func syntheticUpload() -> Bool {
     let dir = URL.documentsDirectory
@@ -14,15 +14,28 @@ func syntheticUpload() -> Bool {
         defer { client.shutdown() }
         let receipt = dir.appending(path: "receipt")
         if config["phase"] == "offline" {
-            let source = Source(device: "Fixture", rate: 24000, channels: 1, conversion: "PCM16")
+            let source = Source(device: "Fixture", rate: 24000, channels: 1, conversion: "f32 to s16le")
             try client.start(source: source)
+            let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
+            let retired = AudioTap(client: client, format: format)
+            retired.invalidate()
             client.pause()
             do {
                 try client.push(pcm: Data(count: 960))
                 fatalError("Accepted paused input")
             } catch {}
             try client.resume(source: source)
-            for n in 0..<12 { try client.push(pcm: Data(repeating: UInt8(n), count: 960)) }
+            let active = AudioTap(client: client, format: format)
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
+            buffer.frameLength = 480
+            for n in 0..<12 {
+                let value = Float(n * 257) / 32768
+                buffer.floatChannelData![0].update(repeating: value, count: 480)
+                try retired.submit(buffer)
+                try active.submit(buffer)
+            }
+            active.invalidate()
+            try active.submit(buffer)
             client.stop()
             for _ in 0..<300 {
                 let status = client.status()
