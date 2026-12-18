@@ -97,3 +97,60 @@ impl Reader<'_> {
         Ok(summary)
     }
 }
+
+const E5: &str = "multilingual-e5-small@761b726dd34fb83930e26aab4e9ac3899aa1fa78/int8-mean512-v1";
+
+#[derive(Serialize)]
+pub struct Hit {
+    pub source: Citation,
+    pub score: f32,
+    pub model: &'static str,
+}
+
+fn valid(v: &[f32]) -> bool {
+    v.len() == 384 && (v.iter().map(|x| x * x).sum::<f32>() - 1.).abs() < 0.001
+}
+impl super::Vault {
+    pub fn retrieve(
+        &mut self,
+        token: &str,
+        query: &str,
+        encode: impl FnOnce(Vec<String>) -> Result<Vec<Vec<f32>>>,
+    ) -> Result<Vec<Hit>> {
+        if query.trim().is_empty() || query.len() > 1024 {
+            return Err("invalid query".into());
+        }
+        let missing=self.with_reader(token,|r|{
+    let mut stmt=r.db.prepare("SELECT t.id,json_extract(t.content,'$.output.text') FROM active_transcripts t
+        LEFT JOIN text_vectors v ON v.artifact=t.id AND v.model=? WHERE t.library=? AND v.artifact IS NULL ORDER BY t.id LIMIT 256")?;
+    Ok(stmt.query_map(params![E5,r.library],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?)
+ })?;
+        let texts = std::iter::once(query.to_string())
+            .chain(missing.iter().map(|(_, text)| text.clone()))
+            .collect();
+        // Run inference without a vault lock. Revocation and replacement may win.
+        let vectors = encode(texts)?;
+        if vectors.len() != missing.len() + 1 || !vectors.iter().all(|v| valid(v)) {
+            return Err("invalid vectors".into());
+        }
+        self.with_reader(token,|r|{
+    let mut save=r.db.prepare("INSERT OR REPLACE INTO text_vectors SELECT id,?,? FROM active_transcripts WHERE library=? AND id=?")?;
+    for ((id,_),vector) in missing.iter().zip(&vectors[1..]){
+       let bytes:Vec<_>=vector.iter().flat_map(|v|v.to_le_bytes()).collect();
+       save.execute(params![E5,bytes,r.library,id])?;
+    }
+    let mut read=r.db.prepare("SELECT t.recording,t.id,t.first_sample,t.end_sample,json_extract(t.content,'$.output.text'),v.vector FROM active_transcripts t
+       JOIN text_vectors v ON v.artifact=t.id WHERE t.library=? AND v.model=? ORDER BY t.id")?;
+    let mut rows=read.query(params![r.library,E5])?;
+    let mut hits=vec![];
+    while let Some(row)=rows.next()?{
+       let bytes=row.get_ref(5)?.as_blob()?;
+       let score=bytes.as_chunks::<4>().0.iter().zip(&vectors[0]).map(|(x,y)|f32::from_le_bytes(*x)*y).sum();
+       hits.push(Hit{source:Citation{recording:row.get(0)?,job:row.get(1)?,start:row.get(2)?,end:row.get(3)?,text:row.get(4)?},score,model:E5});
+    }
+    hits.sort_by(|a,b|b.score.total_cmp(&a.score));
+    hits.truncate(10);
+    Ok(hits)
+ })
+    }
+}

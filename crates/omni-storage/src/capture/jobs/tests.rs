@@ -601,3 +601,48 @@ fn summary_links_only_live_finals_and_cascades() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn semantic_index_rechecks_access_after_inference_and_cascades() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut v = fixture(root)?;
+    let key = root.join("reader");
+    v.add_reader("a", "demo", &key)?;
+    let token = v.login("a", &fs::read_to_string(key)?)?;
+    let id = v.enqueue(&job())?;
+    let (_, lease) = claim(&mut v, &root.join("lease"))?;
+    v.complete(&id, &lease, &output())?;
+    let vector = || {
+        let mut v = vec![0.; 384];
+        v[0] = 1.;
+        v
+    };
+    let hits = v.retrieve(&token, "안녕", |texts| {
+        assert_eq!(texts, ["안녕", "hello"]);
+        Ok(vec![vector(), vector()])
+    })?;
+    assert_eq!(hits[0].source.job, id);
+    assert_eq!(hits[0].score, 1.);
+    let mut other = Vault::open(&root.join("capture.db"), &root.join("key"))?;
+    let hits = v.retrieve(&token, "query", |texts| {
+        assert_eq!(texts.len(), 1);
+        let preview = other.preview("demo", "rec")?;
+        other.delete("demo", "rec", &preview.confirmation)?;
+        Ok(vec![vector()])
+    })?;
+    assert!(hits.is_empty());
+    assert_eq!(
+        v.0.query_row("SELECT count(*) FROM text_vectors", [], |r| r
+            .get::<_, u64>(0))?,
+        0
+    );
+    assert!(
+        v.retrieve(&token, "test", |_| {
+            other.remove_reader("a")?;
+            Ok(vec![vector()])
+        })
+        .is_err()
+    );
+    Ok(())
+}
