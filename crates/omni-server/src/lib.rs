@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod ingest;
 pub mod review;
+mod semantic;
 pub mod timeline;
 use axum::{Router, routing::get};
 use omni_storage::capture::Vault;

@@ -40,3 +40,16 @@ BEGIN
  (SELECT id FROM jobs WHERE stream=NEW.stream AND first_sample=NEW.first_sample
   AND end_sample=NEW.end_sample AND operation='transcribe' AND rowid<NEW.rowid);
 END;
+
+CREATE TABLE IF NOT EXISTS text_vectors(
+ artifact TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+ model TEXT NOT NULL,
+ vector BLOB NOT NULL CHECK(length(vector)=1536)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS discard_old_vector AFTER UPDATE OF state ON jobs
+WHEN NEW.state='done' AND NEW.operation='transcribe'
+BEGIN
+ DELETE FROM text_vectors WHERE artifact IN
+ (SELECT id FROM jobs WHERE stream=NEW.stream AND first_sample=NEW.first_sample
+  AND end_sample=NEW.end_sample AND operation='transcribe' AND rowid<NEW.rowid);
+END;

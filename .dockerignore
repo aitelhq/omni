@@ -22,3 +22,5 @@
 !apps/timeline/index.html
 !apps/timeline/timeline.js
 !apps/timeline/timeline.css
+!deploy/memory/
+!deploy/memory/worker.py

@@ -36,7 +36,7 @@ fn preview(c: &Connection, library: &str, recording: &str) -> Result<Impact> {
         (SELECT coalesce(sum(length(pcm)),0) FROM chunks WHERE stream=?1),
         (SELECT count(*) FROM jobs WHERE stream=?1 AND state IN ('queued','leased')),
         (SELECT count(*) FROM artifacts a JOIN jobs j ON a.job=j.id WHERE j.stream=?1) + (SELECT count(*) FROM summary_spans x JOIN jobs j ON j.id=x.artifact WHERE j.stream=?1),
-        (SELECT count(*) FROM result_index i JOIN artifacts a ON i.artifact=a.id JOIN jobs j ON a.job=j.id WHERE j.stream=?1),
+        (SELECT count(*) FROM result_index i JOIN artifacts a ON i.artifact=a.id JOIN jobs j ON a.job=j.id WHERE j.stream=?1) + (SELECT count(*) FROM text_vectors v JOIN jobs j ON j.id=v.artifact WHERE j.stream=?1),
         audio_until,text_until,profile_until,
         (SELECT count(*) FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1),
         (SELECT count(*) FROM voice_matches WHERE lhs IN (SELECT p.id FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1)

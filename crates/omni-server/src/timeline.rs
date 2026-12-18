@@ -149,6 +149,26 @@ async fn summary(
 ) -> Reply<Json<omni_storage::capture::jobs::memory::Summary>> {
     read(home, h, move |r| Ok(Json(r.summary(&id)?))).await
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Question {
+    query: String,
+}
+async fn retrieve(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Json(q): Json<Question>,
+) -> Reply<Json<Vec<omni_storage::capture::jobs::memory::Hit>>> {
+    let token = bearer(&h)?;
+    run(home, move |v| {
+        Ok(Json(v.retrieve(
+            &token,
+            &q.query,
+            super::semantic::encode,
+        )?))
+    })
+    .await
+}
 async fn search(
     State(home): State<PathBuf>,
     h: HeaderMap,
@@ -188,6 +208,7 @@ pub async fn serve(home: PathBuf) -> Result<()> {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/recordings/{id}/summary", post(summary))
+        .route("/api/retrieve", post(retrieve))
         .route("/api/search", post(search))
         .route("/api/recordings", post(list))
         .route("/api/recordings/{id}", get(recording))
