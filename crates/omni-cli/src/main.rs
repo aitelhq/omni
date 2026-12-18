@@ -37,6 +37,14 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Record participant consent from a private JSON file
+    Consent { manifest: PathBuf },
+    /// Check the latest decision for an opaque participant ID
+    ConsentStatus {
+        #[arg(long)]
+        library: String,
+        participant: String,
+    },
     /// Print a private recording snapshot for local reconciliation
     Listening {
         #[arg(long)]
@@ -136,6 +144,27 @@ async fn main() -> Result<()> {
         } => {
             let op: Operation = serde_json::from_value(serde_json::Value::String(operation))?;
             println!("{}", omni_server::dispatch(&home, &library, op, ttl, &out)?);
+        }
+        Command::Consent { manifest } => {
+            use std::io::Read;
+            let mut data = Vec::new();
+            std::fs::File::open(manifest)?
+                .take(4097)
+                .read_to_end(&mut data)?;
+            if data.len() > 4096 {
+                return Err("consent manifest exceeds 4 KiB".into());
+            }
+            let event = serde_json::from_slice(&data).map_err(|_| "invalid consent manifest")?;
+            println!("{}", omni_server::vault(&home)?.record_consent(&event)?);
+        }
+        Command::ConsentStatus {
+            library,
+            participant,
+        } => {
+            println!(
+                "{}",
+                omni_server::vault(&home)?.consent_status(&library, &participant)?
+            );
         }
         Command::Listening { library, recording } => {
             let snapshot = omni_server::vault(&home)?.listening(&library, &recording)?;

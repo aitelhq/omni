@@ -21,6 +21,8 @@ pub struct Impact {
     pub artifacts: u64,
     pub index_entries: u64,
     pub retention: Retention,
+    pub voice_profiles: u64,
+    pub voice_matches: u64,
     pub confirmation: String,
 }
 
@@ -34,14 +36,18 @@ fn preview(c: &Connection, library: &str, recording: &str) -> Result<Impact> {
         (SELECT count(*) FROM jobs WHERE stream=?1 AND state IN ('queued','leased')),
         (SELECT count(*) FROM artifacts a JOIN jobs j ON a.job=j.id WHERE j.stream=?1),
         (SELECT count(*) FROM result_index i JOIN artifacts a ON i.artifact=a.id JOIN jobs j ON a.job=j.id WHERE j.stream=?1),
-        audio_until,text_until,profile_until FROM lifetimes WHERE stream=?1",
+        audio_until,text_until,profile_until,
+        (SELECT count(*) FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1),
+        (SELECT count(*) FROM voice_matches WHERE lhs IN (SELECT p.id FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1)
+            OR rhs IN (SELECT p.id FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1))
+        FROM lifetimes WHERE stream=?1",
         [id],
         |r| {
         let chunks:u64=r.get(1)?;
         Ok(Impact{recording:recording.into(),playback_available:chunks>0 && r.get(0)?,chunks,
             pcm_bytes:r.get(2)?,active_jobs:r.get(3)?,artifacts:r.get(4)?,index_entries:r.get(5)?,
             retention:Retention{audio_until:r.get(6)?,text_until:r.get(7)?,profile_until:r.get(8)?},
-            confirmation:String::new()})
+            voice_profiles:r.get(9)?,voice_matches:r.get(10)?,confirmation:String::new()})
     })?;
     report.confirmation = hex::encode(digest(&SHA256, &serde_json::to_vec(&(library, &report))?));
     Ok(report)
@@ -71,6 +77,7 @@ fn purge(c: &Connection) -> Result<()> {
              SELECT 1 FROM lifetimes l WHERE l.stream=jobs.stream
              AND (l.audio_removed=1 OR (l.text_until<=unixepoch() AND jobs.operation!='checksum'))
          );
+         DELETE FROM voice_profiles WHERE id NOT IN (SELECT id FROM eligible_profiles);
          DELETE FROM artifacts WHERE EXISTS (
              SELECT 1 FROM jobs j JOIN lifetimes l ON l.stream=j.stream
              WHERE j.id=artifacts.job AND (

@@ -121,6 +121,7 @@ impl Vault {
         let mut c = encrypted(path, key)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         migrate(&tx)?;
+        tx.execute_batch(include_str!("../migrations/people.sql"))?;
         tx.commit()?;
         Ok(Self(c))
     }
@@ -322,6 +323,14 @@ pub fn snapshot(from: &Path, to: &Path, key: &Path, restore: bool) -> Result<()>
         }
         if restore {
             migrate(&target)?;
+            target.execute_batch(include_str!("../migrations/people.sql"))?;
+            // An offline backup may predate a withdrawal. Require fresh opt-in.
+            target.execute_batch(
+                "INSERT INTO consent_events(id,library,participant,scope,decision,evidence)
+                 SELECT lower(hex(randomblob(32))),library,participant,
+                 'voice_profile_and_matching','restore_reset','restore' FROM voice_grants;
+                 DELETE FROM voice_grants;",
+            )?;
             target.execute_batch(
                 "UPDATE devices SET revoked=1;
                 UPDATE jobs SET lease_hash=NULL,expires=NULL,

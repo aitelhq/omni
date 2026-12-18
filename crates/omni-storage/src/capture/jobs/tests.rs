@@ -2,6 +2,8 @@ use super::*;
 use crate::capture::{encrypted, new_key};
 use std::fs;
 
+mod people_policy;
+
 fn fixture(root: &Path) -> Result<Vault> {
     let key = root.join("key");
     let path = root.join("capture.db");
