@@ -224,7 +224,9 @@ fn reserve(tx: &Connection, grant: &str, job: &str, turn: &Turn, model: &str) ->
 }
 
 mod embeddings;
+mod groups;
 pub use embeddings::{DIMENSIONS, EmbeddingReceipt, EmbeddingRequest, MODEL};
+pub use groups::{Suggestion, VoiceGroups};
 pub(super) fn finish_profile(c: &Connection, id: &str, embedding: &[u8]) -> Result<()> {
     if embedding.is_empty()
         || embedding.len() > 65536

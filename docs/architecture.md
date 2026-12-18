@@ -178,7 +178,7 @@ A job contains an opaque ID, source range, operation, model revision and a short
 
 - **Transcription** returns timestamped text revisions. Evaluate Korean CER, English WER and mixed-language examples separately.
 - **Diarization** returns recording-local speaker IDs and possibly overlapping turns. Measure diarization error separately from transcription.
-- **Voice matching** uses [embeddings from eligible single-speaker spans](embeddings.md). A recording-local speaker label never grants permission to keep a voice profile. Leave uncertain matches unlinked.
+- **Voice matching** uses [embeddings from eligible single-speaker spans](embeddings.md). A recording-local speaker label never grants permission to keep a voice profile. Keep uncertain matches unlinked and [review recurring voice suggestions](voice-groups.md) within the library.
 - **Future processors** can add OCR or summaries through new result types. An OCR worker has no reason to read audio or voice profiles.
 
 Key derived outputs by source range, operation, model revision and configuration digest. Deduplicate retries and track the active revision. Keep user names, merges, splits and corrections separately from model output. Reprocessing must preserve those edits and flag ambiguous mappings for review.

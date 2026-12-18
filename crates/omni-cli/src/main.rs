@@ -48,6 +48,11 @@ enum Command {
         #[arg(long)]
         model: PathBuf,
     },
+    /// Suggest anonymous recurring voices from active, compatible profiles
+    VoiceGroups {
+        #[arg(long)]
+        library: String,
+    },
     /// Check the latest decision for an opaque participant ID
     ConsentStatus {
         #[arg(long)]
@@ -171,6 +176,12 @@ async fn main() -> Result<()> {
             python,
             model,
         } => voice::embed(&home, &manifest, &python, &model)?,
+        Command::VoiceGroups { library } => {
+            println!(
+                "{}",
+                serde_json::to_string(&omni_server::vault(&home)?.voice_groups(&library)?)?
+            );
+        }
         Command::ConsentStatus {
             library,
             participant,

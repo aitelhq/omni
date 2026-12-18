@@ -350,3 +350,45 @@ fn extraction_is_idempotent_and_tracks_source_even_with_competing_workers() -> R
         params![winner.id,people::MODEL,req.job,req.grant], |_|Ok(()))?;
     Ok(())
 }
+
+#[test]
+fn suggestions_are_scoped_to_live_compatible_profiles() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut v, req) = voice_fixture(dir.path())?;
+    let first = v.extract_voice(&req, |_, _, _| Ok(unit_vector()))?.id;
+    v.0.execute_batch("INSERT INTO devices VALUES ('other-device','private',x'02',0,1024,0);")?;
+    for (id, library, device, model) in [
+        ("second", "demo", "d", people::MODEL),
+        ("incompatible", "demo", "d", "different@revision"),
+        ("foreign", "private", "other-device", people::MODEL),
+    ] {
+        let grant = v.record_consent(&Consent {
+            library: library.into(),
+            ..event(id, Decision::Allow)
+        })?;
+        v.0.execute("INSERT INTO sessions SELECT ?1,?1,?2,format,conversion,next_seq FROM sessions WHERE id='stream'",[id,device])?;
+        v.0.execute("INSERT INTO jobs(id,stream,first_sample,end_sample,operation,model,config_digest,state)
+            SELECT ?1,?1,first_sample,end_sample,operation,model,config_digest,state FROM jobs WHERE id=?2",
+            params![id,req.job])?;
+        v.0.execute("INSERT INTO voice_profiles(id,grant_id,job,speaker,first_sample,end_sample,model,embedding)
+            VALUES(?1,?2,?1,1,4800,148800,?3,?4)", params![id,grant,model,unit_vector()])?;
+    }
+    let out = v.voice_groups("demo")?;
+    assert_eq!(out.suggested.len(), 1);
+    assert!(out.unlinked.is_empty());
+    assert_eq!(out.suggested[0].profiles, [first.clone(), "second".into()]);
+    assert_eq!(out.suggested[0].recordings, 2);
+    let other = v.voice_groups("private")?;
+    assert!(other.suggested.is_empty());
+    assert_eq!(other.unlinked, ["foreign"]);
+    assert!(v.voice_groups("unknown")?.unlinked.is_empty());
+    v.record_consent(&event("second", Decision::Withdraw))?;
+    assert_eq!(v.voice_groups("demo")?.unlinked, [first]);
+    v.0.execute(
+        "UPDATE lifetimes SET profile_until=1 WHERE stream='stream'",
+        [],
+    )?;
+    let expired = v.voice_groups("demo")?;
+    assert!(expired.unlinked.is_empty() && expired.suggested.is_empty());
+    Ok(())
+}

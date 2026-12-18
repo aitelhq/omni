@@ -94,8 +94,8 @@ and preprocessing revision with each normalized 192-dimensional little-endian
 float32 vector. Concurrent retries can compute twice but commit one row per
 key. A different job or grant is a distinct source. Comparisons require the
 same revision and byte length. Bump the model identifier for incompatible
-processing changes. Automatic grouping and threshold calibration are tracked
-in [#21](https://github.com/aitelhq/omni/issues/21).
+processing changes. See [recurring voice suggestions](voice-groups.md)
+for the grouping command and threshold evaluation.
 
 Run `cargo test --locked -p omni-storage` and
 `"$PY" -m unittest deploy.voice.test_worker`. For an end-to-end check,
