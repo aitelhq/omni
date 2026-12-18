@@ -12,6 +12,7 @@ pub mod people;
 mod retention;
 pub mod search;
 pub mod timeline;
+pub mod vision;
 pub use retention::{Impact, Retention};
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;

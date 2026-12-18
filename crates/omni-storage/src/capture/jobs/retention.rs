@@ -17,6 +17,7 @@ pub struct Impact {
     pub recording: String,
     pub playback_available: bool,
     pub chunks: u64,
+    pub images: u64,
     pub pcm_bytes: u64,
     pub active_jobs: u64,
     pub artifacts: u64,
@@ -41,11 +42,11 @@ fn preview(c: &Connection, library: &str, recording: &str) -> Result<Impact> {
         (SELECT count(*) FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1),
         (SELECT count(*) FROM voice_matches WHERE lhs IN (SELECT p.id FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1)
             OR rhs IN (SELECT p.id FROM voice_profiles p JOIN jobs j ON j.id=p.job WHERE j.stream=?1))
-        FROM lifetimes WHERE stream=?1",
+        ,(SELECT count(*) FROM visuals WHERE stream=?1) FROM lifetimes WHERE stream=?1",
         [id],
         |r| {
         let chunks:u64=r.get(1)?;
-        Ok(Impact{recording:recording.into(),playback_available:chunks>0 && r.get(0)?,chunks,
+        Ok(Impact{images:r.get(11)?,recording:recording.into(),playback_available:chunks>0 && r.get(0)?,chunks,
             pcm_bytes:r.get(2)?,active_jobs:r.get(3)?,artifacts:r.get(4)?,index_entries:r.get(5)?,
             retention:Retention{audio_until:r.get(6)?,text_until:r.get(7)?,profile_until:r.get(8)?},
             voice_profiles:r.get(9)?,voice_matches:r.get(10)?,confirmation:String::new()})
@@ -78,6 +79,7 @@ fn purge(c: &Connection) -> Result<()> {
              SELECT 1 FROM lifetimes l WHERE l.stream=jobs.stream
              AND (l.audio_removed=1 OR (l.text_until<=unixepoch() AND jobs.operation!='checksum'))
          );
+         DELETE FROM visuals WHERE id NOT IN (SELECT id FROM visible_images);
          DELETE FROM voice_edits WHERE stream IN (SELECT stream FROM lifetimes WHERE profile_until<=unixepoch());
          DELETE FROM voice_profiles WHERE id NOT IN (SELECT id FROM eligible_profiles);
          DELETE FROM artifacts WHERE EXISTS (

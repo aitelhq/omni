@@ -595,3 +595,25 @@ form p {
     grid-template-columns: 1fr;
   }
 }
+#capture {
+  margin: 22px 0;
+  border-top: 1px solid #dce5e1;
+  padding: 16px 0;
+}
+#capture video,
+#capture canvas {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 350px;
+}
+#capture [hidden] {
+  display: none;
+}
+#capture label {
+  margin: 10px 0;
+}
+#captureStatus {
+  font-weight: 650;
+  color: #884718;
+}

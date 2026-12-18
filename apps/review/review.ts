@@ -571,6 +571,7 @@ async function refresh(force = false, focus?: string) {
     revision = "";
     detail.replaceChildren();
     list.replaceChildren();
+    discard();
     get("#privacy").hidden = true;
     get("#settings").replaceChildren();
     get("#workspace").hidden = true;
@@ -688,7 +689,9 @@ async function inventory() {
         el("p", recording),
         el(
           "p",
-          report.chunks +
+          report.images +
+            " images · " +
+            report.chunks +
             " chunks · " +
             report.pcm_bytes +
             " PCM bytes · " +
@@ -777,10 +780,192 @@ async function inventory() {
   );
   select.onchange = () => details.replaceChildren();
   settings.append(details);
+  select.id = "imageRecording";
+  select.addEventListener("change", () => discard());
 }
 privacy.ontoggle = () => {
   if (privacy.open)
     void inventory().catch(
       () => (outcome.textContent = "Management unavailable."),
     );
+};
+
+const live = get<HTMLVideoElement>("#live"),
+  imagePreview = get<HTMLCanvasElement>("#imagePreview"),
+  saveImage = get<HTMLButtonElement>("#saveImage"),
+  captureStatus = get("#captureStatus");
+const field = (id: string) => get<HTMLInputElement>("#" + id);
+let active: MediaStream | undefined,
+  captureId = 0,
+  kind = "photo",
+  stamp = 0;
+function stopShare() {
+  active?.getTracks().forEach((t) => t.stop());
+  active = undefined;
+  live.srcObject = null;
+  live.hidden = true;
+  get("#crop").hidden = true;
+}
+function discard(message = "No capture active.") {
+  captureId++;
+  stopShare();
+  saveImage.disabled = true;
+  imagePreview.hidden = true;
+  imagePreview.width = imagePreview.height = 0;
+  field("photo").value = "";
+  captureStatus.textContent = message;
+}
+function previewPixels(
+  source: CanvasImageSource,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) {
+  if (
+    ![x, y, w, h].every(Number.isSafeInteger) ||
+    Math.min(x, y) < 0 ||
+    Math.min(w, h) < 1 ||
+    Math.max(w, h) > 8192 ||
+    w * h > 16777216
+  )
+    throw Error();
+  imagePreview.width = w;
+  imagePreview.height = h;
+  imagePreview.getContext("2d")!.drawImage(source, x, y, w, h, 0, 0, w, h);
+  stamp = Date.now() * 1000;
+  stopShare();
+  imagePreview.hidden = false;
+  saveImage.disabled = false;
+  captureStatus.textContent =
+    "Sharing stopped. Only the preview will be saved.";
+}
+field("photo").onchange = async () => {
+  const photo = field("photo").files?.[0];
+  discard();
+  const id = captureId;
+  if (!photo) return;
+  try {
+    if (
+      photo.size > 8388608 ||
+      !["image/jpeg", "image/png"].includes(photo.type)
+    )
+      throw Error();
+    const bitmap = await createImageBitmap(photo);
+    try {
+      if (id === captureId) {
+        kind = "photo";
+        previewPixels(bitmap, 0, 0, bitmap.width, bitmap.height);
+      }
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    if (id === captureId) discard("Choose a smaller JPEG or PNG.");
+  }
+};
+get("#window").onclick = async () => {
+  discard();
+  const id = captureId;
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: false,
+    });
+    if (id !== captureId) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    active = stream;
+    const track = stream.getVideoTracks()[0];
+    const allowed = () =>
+      ["window", "browser"].includes(track.getSettings().displaySurface ?? "");
+    if (!allowed()) {
+      discard("Choose one window or tab. Entire displays are excluded.");
+      return;
+    }
+    track.onended = track.onmute = () => {
+      if (active === stream)
+        discard("Permission interrupted. Capture stopped.");
+    };
+    live.srcObject = stream;
+    live.hidden = false;
+    captureStatus.textContent = "Sharing active · Select a region or stop.";
+    await live.play();
+    if (active !== stream) return;
+    field("width").value = String(live.videoWidth);
+    field("height").value = String(live.videoHeight);
+    get("#crop").hidden = false;
+    get("#freeze").onclick = () => {
+      if (
+        active !== stream ||
+        track.readyState !== "live" ||
+        track.muted ||
+        !allowed()
+      ) {
+        discard();
+        return;
+      }
+      try {
+        const [x, y, w, h] = ["left", "top", "width", "height"].map(
+          (k) => field(k).valueAsNumber,
+        );
+        if (x + w > live.videoWidth || y + h > live.videoHeight) throw Error();
+        kind = "region";
+        previewPixels(live, x, y, w, h);
+      } catch {
+        discard("Invalid region. Sharing stopped.");
+      }
+    };
+  } catch {
+    if (id === captureId) discard("Screen sharing unavailable or cancelled.");
+  }
+};
+get("#discard").onclick = () => discard();
+get<HTMLDetailsElement>("#capture").ontoggle = () => {
+  if (!get<HTMLDetailsElement>("#capture").open) discard();
+};
+privacy.addEventListener("toggle", () => {
+  if (!privacy.open) discard();
+});
+window.addEventListener("pagehide", () => discard());
+saveImage.onclick = () => {
+  const recording = get<HTMLSelectElement>("#imageRecording").value,
+    offset = field("offset").valueAsNumber,
+    id = captureId;
+  if (!recording || !Number.isSafeInteger(offset) || offset < 0) {
+    captureStatus.textContent = "Choose a recording and a valid sample offset.";
+    return;
+  }
+  saveImage.disabled = true;
+  imagePreview.toBlob(async (blob) => {
+    if (id !== captureId) return;
+    try {
+      if (!blob || blob.size > 8388608) throw Error();
+      const result = await fetch(
+        "/api/image/" +
+          encodeURIComponent(recording) +
+          "/" +
+          offset +
+          "/" +
+          stamp +
+          "/" +
+          kind,
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token },
+          body: blob,
+          redirect: "error",
+        },
+      );
+      if (!result.ok) throw Error();
+      if (id === captureId) discard("Image saved.");
+    } catch {
+      if (id === captureId) {
+        captureStatus.textContent =
+          "Save failed. Check image size and recording range.";
+        saveImage.disabled = false;
+      }
+    }
+  }, "image/png");
 };

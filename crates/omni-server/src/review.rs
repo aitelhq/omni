@@ -218,6 +218,31 @@ async fn privacy(State(s): State<Local>, Json(action): Json<Privacy>) -> impl In
     .await
 }
 
+async fn image(
+    State(s): State<Local>,
+    Path((recording, frame, stamp, kind)): Path<(String, u64, u64, String)>,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    use omni_protocol::visual::{Clock, Source};
+    if !s.manage {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let source = match kind.as_str() {
+        "photo" => Source::Photo,
+        "region" => Source::ScreenRegion,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let clock = Clock {
+        recording,
+        anchor_us: stamp,
+        until_us: stamp.saturating_add(1),
+        anchor_frame: frame,
+    };
+    access(s, move |v, lib| {
+        Ok(Json(v.attach_image(lib, clock, stamp, source, &body)?))
+    })
+    .await
+}
 pub async fn serve(home: PathBuf, library: String, manage: bool) -> Result<()> {
     vault(&home)?;
     let tcp = TcpListener::bind("127.0.0.1:0").await?;
@@ -261,6 +286,10 @@ pub async fn serve(home: PathBuf, library: String, manage: bool) -> Result<()> {
                     include_str!("../../../apps/review/review.css"),
                 )
             }),
+        )
+        .route(
+            "/api/image/{recording}/{frame}/{stamp}/{kind}",
+            post(image).layer(axum::extract::DefaultBodyLimit::max(8_388_608)),
         )
         .route("/api/privacy", post(privacy))
         .route("/api/groups", get(list))

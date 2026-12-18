@@ -12,3 +12,24 @@ Map capture time to source frames using the recording's negotiated rate
 and a clock anchor. The anchor is valid from `anchor_us` inclusive to
 `until_us` exclusive. Start another mapping after a clock jump, device
 change or discontinuity. Never extrapolate across a recording gap.
+
+## Explicit capture
+
+Run `omni review --library demo --manage` and open the private link.
+Under **Privacy and retention**, select a recording, expand **Attach an
+image** and specify an existing recording frame. Choose an image file or
+request one browser tab or window. Entire displays are rejected. Inspect
+the live preview and set pixel coordinates for the desired rectangle.
+**Preview region and stop sharing** ends the stream. Only the frozen
+preview is sent when you choose **Save preview**. Closing the panel,
+stopping the track or losing permission during sharing discards it.
+
+A manual attachment anchors the preview time to the chosen frame.
+The vault validates and re-encodes PNG pixels and rejects missing frames.
+Images follow the earlier audio or text deadline and recording deletion.
+The browser can see the entire selected surface before cropping. Avoid
+sensitive windows, embedded content and notifications.
+
+Synthetic Chromium capture checks exercised monitor rejection, interrupted
+tracks, cropping and saving. Actual OS permission dialogs, physical displays
+and platform-specific window exclusion still need verification.
