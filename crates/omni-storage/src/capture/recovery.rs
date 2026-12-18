@@ -141,7 +141,8 @@ pub fn restore(backup: &Path, destination: &Path, key: &Path, policy: &Path) -> 
             return Err("inconsistent recovered vault".into());
         }
     }
-    fs::File::open(&copy)?.sync_all()?;
+    // Windows requires write access to flush the staged file before publication.
+    fs::OpenOptions::new().write(true).open(&copy)?.sync_all()?;
     tempfile::TempPath::try_from_path(copy)?.persist_noclobber(destination)?;
     Ok(())
 }
