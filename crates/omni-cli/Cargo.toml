@@ -20,3 +20,6 @@ tempfile = "3"
 [[bin]]
 name = "omni"
 path = "src/main.rs"
+
+[features]
+postgres = ["omni-server/postgres"]

@@ -1,5 +1,5 @@
 //! Local timeline listener. No reader secrets or session tokens in URLs.
-use super::{Result, vault};
+use super::{Result, with_vault};
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
@@ -22,7 +22,7 @@ async fn run<T: Send + 'static>(
     home: PathBuf,
     work: impl FnOnce(&mut Vault) -> Result<T> + Send + 'static,
 ) -> Reply<T> {
-    tokio::task::spawn_blocking(move || work(&mut vault(&home)?))
+    tokio::task::spawn_blocking(move || with_vault(&home, work))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map_err(|_| StatusCode::NOT_FOUND)
@@ -235,7 +235,7 @@ async fn search(
     .await
 }
 pub async fn serve(home: PathBuf) -> Result<()> {
-    vault(&home)?;
+    with_vault(&home, |_| Ok(()))?;
     let tcp = TcpListener::bind("127.0.0.1:0").await?;
     let host = tcp.local_addr()?.to_string();
     let app = Router::new()

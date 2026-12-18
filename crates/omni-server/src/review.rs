@@ -1,5 +1,5 @@
 //! Separate from the upload and worker listeners. One local operator, one library.
-use super::{Result, vault};
+use super::{Result, with_vault};
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
@@ -60,7 +60,7 @@ async fn access<T: Send + 'static>(
     session: Local,
     work: impl FnOnce(&mut Vault, &str) -> Result<T> + Send + 'static,
 ) -> std::result::Result<T, StatusCode> {
-    tokio::task::spawn_blocking(move || work(&mut vault(&session.home)?, &session.library))
+    tokio::task::spawn_blocking(move || with_vault(&session.home, |v| work(v, &session.library)))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map_err(|_| StatusCode::CONFLICT)
@@ -244,7 +244,7 @@ async fn image(
     .await
 }
 pub async fn serve(home: PathBuf, library: String, manage: bool) -> Result<()> {
-    vault(&home)?;
+    with_vault(&home, |_| Ok(()))?;
     let tcp = TcpListener::bind("127.0.0.1:0").await?;
     let host = tcp.local_addr()?.to_string();
     let mut bytes = [0u8; 32];

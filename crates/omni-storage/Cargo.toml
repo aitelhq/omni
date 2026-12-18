@@ -16,3 +16,7 @@ rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"]
 
 tempfile = "3"
 png = "0.18"
+postgres = { version = "0.19", optional = true }
+
+[features]
+postgres = ["dep:postgres"]

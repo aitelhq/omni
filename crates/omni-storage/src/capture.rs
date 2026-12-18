@@ -1,5 +1,7 @@
 //! A single encrypted transaction covers audio, ranges, quota and replay state.
 pub mod jobs;
+#[cfg(feature = "postgres")]
+pub mod managed;
 use omni_protocol::session::{Offer, Session};
 use ring::{
     digest::{SHA256, digest},
