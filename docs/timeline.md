@@ -1,0 +1,30 @@
+# Local timeline
+
+Use a private operator home and external vault key as described in the
+[deployment guide](deployment.md). Create one account per reader.
+
+```sh
+omni add-reader alex --library demo --out /private/alex.key
+omni timeline
+```
+
+Use only the printed loopback address. Keep the key private and outside the
+data directory. Do not proxy this HTTP listener. POST JSON to `/api/login`
+with `id` and the hex `secret` from the file. Send the returned token as
+`Authorization: Bearer TOKEN` for up to 15 minutes. POST `/api/logout` to
+invalidate the session. Run `omni remove-reader alex` to revoke every
+session and disable login. Restoring a snapshot removes reader accounts.
+
+- POST `/api/recordings` with `{"limit":25}`. Send the returned non-null
+  `next` object as `after` on the next page. Pages contain up to 100 records
+  ordered by server creation second and recording ID. Legacy dates use zero.
+- GET `/api/recordings/{id}` for committed ranges, gaps between ranges,
+  speaker names and jobs. Append `/segments/{job}` for one job.
+- POST to the recording's `/preview` or `/play` with `{"start":0,"end":16000}`
+  for a half-open sample interval. Read signed little-endian interleaved PCM
+  with `x-rate` and `x-channels`. Requests are limited to 5 or 30 seconds
+  respectively and 4 MiB. Missing or expired frames cannot be played.
+
+The server derives the library from the account on every read. Unknown
+and inaccessible resources return the same 404. Revocation takes effect
+on the next request. Clients must discard previously delivered data.
