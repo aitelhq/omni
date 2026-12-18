@@ -35,6 +35,8 @@ jobs:
         run: python3 -m unittest deploy.asr.test_timeline
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test ASR scoring without models or audio
+        run: python3 -m unittest discover -s benchmarks/asr
   build:
     name: Build and software tests (${{ matrix.os }})
     strategy:

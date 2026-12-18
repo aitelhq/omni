@@ -176,7 +176,7 @@ Each adapter declares its input types, output schema version, supported language
 
 A job contains an opaque ID, source range, operation, model revision and a short-lived lease. The server streams the authorized bytes to the worker. The queue holds references only. Validate the lease, library, result type, source bounds and deletion state before committing any result.
 
-- **Transcription** returns timestamped text revisions. Evaluate Korean CER, English WER and mixed-language examples separately.
+- **Transcription** returns timestamped text revisions. Evaluate Korean CER, English WER and mixed-language examples separately with the [local replay benchmark](../benchmarks/asr/README.md).
 - **Diarization** returns recording-local speaker IDs and possibly overlapping turns. Measure diarization error separately from transcription.
 - **Voice matching** uses [embeddings from eligible single-speaker spans](embeddings.md). A recording-local speaker label never grants permission to keep a voice profile. Keep uncertain matches unlinked and [review recurring voice suggestions](voice-groups.md) within the library.
 - **Future processors** can add OCR or summaries through new result types. An OCR worker has no reason to read audio or voice profiles.
