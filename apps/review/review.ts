@@ -12,7 +12,7 @@ type Group = {
   needs_review: boolean;
   clips: Clip[];
 };
-type Snapshot = { library: string; groups: Group[] };
+type Snapshot = { manage: boolean; library: string; groups: Group[] };
 const token = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
 const get = <T extends HTMLElement = HTMLElement>(
@@ -555,6 +555,7 @@ async function refresh(force = false, focus?: string) {
     if (!force && revision === next) return;
     const old = selected && key(selected);
     if (!revision) notice.textContent = "";
+    get("#privacy").hidden = !data.manage;
     groups = data.groups;
     groups.forEach(ordinal);
     selected = groups.find((g) =>
@@ -570,6 +571,8 @@ async function refresh(force = false, focus?: string) {
     revision = "";
     detail.replaceChildren();
     list.replaceChildren();
+    get("#privacy").hidden = true;
+    get("#settings").replaceChildren();
     get("#workspace").hidden = true;
     notice.textContent =
       "Session unavailable. Open the private link printed by Omni to reconnect.";
@@ -590,3 +593,194 @@ setInterval(() => {
   if (!document.hidden) void refresh();
 }, 15000);
 void refresh(true);
+
+const privacy = get<HTMLDetailsElement>("#privacy"),
+  settings = get("#settings"),
+  outcome = get("#outcome");
+async function manage(action: string, params: object = {}) {
+  return (await api("privacy", { action, ...params })).json();
+}
+function control(
+  title: string,
+  items: string[],
+  action: string,
+  run: (id: string) => Promise<void>,
+) {
+  const row = el("div", "", "setting"),
+    label = document.createElement("label"),
+    select = document.createElement("select"),
+    button = document.createElement("button");
+  label.textContent = title;
+  for (const item of items) select.add(new Option(item, item));
+  if (!items.length) select.add(new Option("None available", ""));
+  label.append(select);
+  button.textContent = action;
+  button.disabled = !items.length;
+  button.className = "outline";
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await run(select.value);
+    } catch {
+      outcome.textContent =
+        "Request failed. Refresh and check the current state.";
+    } finally {
+      button.disabled = !items.length;
+    }
+  };
+  row.append(label, button);
+  settings.append(row);
+  return select;
+}
+async function change(
+  action: string,
+  data: object,
+  message: string,
+  done: string,
+) {
+  if (!confirm(message)) return;
+  stop();
+  await manage(action, data);
+  await inventory();
+  await refresh(true);
+  outcome.textContent = done;
+}
+async function inventory() {
+  settings.replaceChildren();
+  const data: {
+    recordings: string[];
+    devices: string[];
+    grants: { participant: string; id: string }[];
+  } = await manage("inventory");
+  control("Capture device", data.devices, "Revoke device", (device) =>
+    change(
+      "revoke",
+      { device },
+      "Stop uploads from " + device + "? Existing recordings will remain.",
+      "Device revoked.",
+    ),
+  );
+  control(
+    "Voice consent",
+    data.grants.map((g) => g.participant),
+    "Withdraw consent",
+    (participant) =>
+      change(
+        "withdraw",
+        {
+          participant,
+          grant: data.grants.find((g) => g.participant === participant)!.id,
+        },
+        "Remove voice profiles and matches for " + participant + "?",
+        "Consent withdrawn.",
+      ),
+  );
+  const details = el("div");
+  const select = control(
+    "Recording",
+    data.recordings,
+    "Preview impact",
+    async (recording) => {
+      details.replaceChildren();
+      const report = await manage("preview", { recording });
+      if (select.value !== recording) return;
+      details.append(
+        el("p", recording),
+        el(
+          "p",
+          report.chunks +
+            " chunks · " +
+            report.pcm_bytes +
+            " PCM bytes · " +
+            report.active_jobs +
+            " active jobs · " +
+            report.artifacts +
+            " artifacts · " +
+            report.index_entries +
+            " search entries · " +
+            report.voice_profiles +
+            " voice profiles · " +
+            report.voice_matches +
+            " matches",
+        ),
+      );
+      const fields = el("div", "", "dates"),
+        inputs: Record<string, HTMLInputElement> = {};
+      for (const name of ["audio", "text", "profile"]) {
+        const key = name + "_until",
+          input = document.createElement("input"),
+          label = document.createElement("label");
+        input.type = "datetime-local";
+        inputs[key] = input;
+        label.textContent =
+          name +
+          " expiry · " +
+          (report.retention[key]
+            ? new Date(report.retention[key] * 1000).toLocaleString()
+            : "No deadline");
+        label.append(input);
+        fields.append(label);
+      }
+      details.append(
+        fields,
+        el(
+          "p",
+          "Times use your local timezone. Blank fields keep the current deadlines. Expired data may be removed immediately.",
+        ),
+      );
+      const button = (title: string, fn: () => Promise<void>) => {
+        const b = document.createElement("button");
+        b.className = "outline";
+        b.textContent = title;
+        b.onclick = async () => {
+          b.disabled = true;
+          try {
+            await fn();
+          } catch {
+            outcome.textContent =
+              "Action failed. Preview the current impact again.";
+          } finally {
+            b.disabled = false;
+          }
+        };
+        details.append(b);
+      };
+      button("Save retention", async () => {
+        const policy = Object.fromEntries(
+          Object.entries(inputs)
+            .filter(([, v]) => v.value)
+            .map(([k, v]) => [
+              k,
+              Math.floor(new Date(v.value).getTime() / 1000),
+            ]),
+        );
+        if (!Object.keys(policy).length) {
+          outcome.textContent = "Set an expiry first.";
+          return;
+        }
+        await change(
+          "retention",
+          { recording, policy },
+          "Apply these deadlines and purge expired data?",
+          "Retention updated.",
+        );
+      });
+      button("Delete recording", () =>
+        change(
+          "delete",
+          { recording, confirmation: report.confirmation },
+          "Permanently delete " + recording + " and its derived data?",
+          "Recording deleted.",
+        ),
+      );
+    },
+  );
+  select.onchange = () => details.replaceChildren();
+  settings.append(details);
+}
+privacy.ontoggle = () => {
+  if (privacy.open)
+    void inventory().catch(
+      () => (outcome.textContent = "Management unavailable."),
+    );
+};

@@ -726,3 +726,34 @@ fn legacy_names_migrate_once_and_conflicting_edits_require_review() -> Result<()
     assert!(v.voice_groups("demo")?.needs_review.is_empty());
     Ok(())
 }
+
+#[test]
+fn privacy_inventory_scopes_devices_and_requires_current_withdrawal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let grant = v.record_consent(&event("p", Decision::Allow))?;
+    let inventory = v.privacy_inventory("demo")?;
+    assert_eq!(inventory["grants"][0]["id"], grant);
+    assert_eq!(inventory["recordings"][0], "rec");
+    assert_eq!(
+        v.privacy_inventory("private")?["devices"],
+        serde_json::json!([])
+    );
+    assert!(v.revoke_in_library("private", "d").is_err());
+    assert!(
+        v.record_consent(&Consent {
+            previous: Some("stale".into()),
+            ..event("p", Decision::Withdraw)
+        })
+        .is_err()
+    );
+    v.record_consent(&Consent {
+        previous: Some(grant),
+        ..event("p", Decision::Withdraw)
+    })?;
+    v.revoke_in_library("demo", "d")?;
+    let after = v.privacy_inventory("demo")?;
+    assert_eq!(after["devices"], serde_json::json!([]));
+    assert_eq!(after["grants"], serde_json::json!([]));
+    Ok(())
+}

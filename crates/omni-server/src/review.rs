@@ -17,6 +17,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 
 struct Session {
+    manage: bool,
     home: PathBuf,
     library: String,
     host: String,
@@ -72,7 +73,9 @@ async fn list(State(s): State<Local>) -> impl IntoResponse {
             .iter()
             .flat_map(|g| g.clips.iter().map(|clip| clip.id.clone()))
             .collect();
-        Ok(Json(serde_json::json!({"library":lib,"groups":groups})))
+        Ok(Json(
+            serde_json::json!({"library":lib,"groups":groups,"manage":s.manage}),
+        ))
     })
     .await
 }
@@ -157,7 +160,65 @@ async fn clip(State(s): State<Local>, Path(id): Path<String>) -> impl IntoRespon
     .map_err(|_| StatusCode::NOT_FOUND)
 }
 
-pub async fn serve(home: PathBuf, library: String) -> Result<()> {
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+enum Privacy {
+    Inventory,
+    Preview {
+        recording: String,
+    },
+    Delete {
+        recording: String,
+        confirmation: String,
+    },
+    Retention {
+        recording: String,
+        policy: omni_storage::capture::jobs::Retention,
+    },
+    Revoke {
+        device: String,
+    },
+    Withdraw {
+        participant: String,
+        grant: String,
+    },
+}
+
+async fn privacy(State(s): State<Local>, Json(action): Json<Privacy>) -> impl IntoResponse {
+    use omni_storage::capture::jobs::people::{Consent, Decision, Scope};
+    use serde_json::{json, to_value};
+    if !s.manage {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    access(s, move |v, lib| {
+        match action {
+            Privacy::Inventory => return Ok(Json(v.privacy_inventory(lib)?)),
+            Privacy::Preview { recording } => {
+                return Ok(Json(to_value(v.preview(lib, &recording)?)?));
+            }
+            Privacy::Delete {
+                recording,
+                confirmation,
+            } => v.delete(lib, &recording, &confirmation)?,
+            Privacy::Retention { recording, policy } => v.set_retention(lib, &recording, policy)?,
+            Privacy::Revoke { device } => v.revoke_in_library(lib, &device)?,
+            Privacy::Withdraw { participant, grant } => {
+                v.record_consent(&Consent {
+                    library: lib.to_string(),
+                    participant,
+                    decision: Decision::Withdraw,
+                    scope: Scope::VoiceProfileAndMatching,
+                    previous: Some(grant),
+                    evidence: "local-operator".into(),
+                })?;
+            }
+        }
+        Ok(Json(json!({"ok":true})))
+    })
+    .await
+}
+
+pub async fn serve(home: PathBuf, library: String, manage: bool) -> Result<()> {
     vault(&home)?;
     let tcp = TcpListener::bind("127.0.0.1:0").await?;
     let host = tcp.local_addr()?.to_string();
@@ -171,6 +232,7 @@ pub async fn serve(home: PathBuf, library: String) -> Result<()> {
         .collect::<Vec<_>>()
         .concat();
     let session = Arc::new(Session {
+        manage,
         home,
         library,
         host: host.clone(),
@@ -200,6 +262,7 @@ pub async fn serve(home: PathBuf, library: String) -> Result<()> {
                 )
             }),
         )
+        .route("/api/privacy", post(privacy))
         .route("/api/groups", get(list))
         .route("/api/confirm", post(confirm))
         .route("/api/correct", post(correct))

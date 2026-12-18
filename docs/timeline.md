@@ -58,3 +58,21 @@ names indicate spans intersecting the line. Unknown speakers, overlapping
 turns, gaps and unavailable media are identified separately.
 
 After editing the client, run `tsc -p apps/timeline` and rebuild the CLI.
+
+## Operator privacy controls
+
+Run `omni review --library demo --manage` on the vault host and open its
+private one-hour link. Keep the fragment secret. This session can destroy
+data. Ordinary review sessions and reader keys cannot invoke these actions.
+
+In **Privacy and retention**, revoke a device to block uploads, or withdraw
+voice consent to purge profiles and matches for that participant. Use the
+[voice editor](voice-review.md) to merge, split or move clips. Preview a
+recording to inspect the affected chunks, jobs, derived artifacts, search
+entries and voice data. Deletion checks that impact again when confirmed.
+Audio, transcript and profile deadlines are independent. A blank value keeps
+its current deadline. Past dates can trigger immediate removal. The live
+vault sweep also purges any other expired classes. Backups remain separate.
+
+The visible timeline rechecks pages and search results every five seconds
+and when returning to the tab. Access checks apply immediately on the server.
