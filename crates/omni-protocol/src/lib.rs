@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod session;
+pub mod visual;
 use serde::{Deserialize, Serialize};
 
 /// Header for one interleaved, signed 16-bit little-endian PCM chunk.
