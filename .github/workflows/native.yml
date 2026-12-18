@@ -16,9 +16,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Select OpenSSL 3 for Ed25519 manifest signatures
+        if: runner.os == 'macOS'
+        run: |
+          bin="$(brew --prefix openssl@3)/bin"
+          test -x "$bin/openssl"
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Build and test with an ephemeral key
         # Use the runner default so Windows finds native Perl before Git Bash Perl.
         run: |
+          openssl version
           rustup toolchain install stable --profile minimal
           cargo fetch --locked
           openssl genpkey -algorithm Ed25519 -out rehearsal.pem
