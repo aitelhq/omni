@@ -4,7 +4,8 @@ use ring::digest::{SHA256, digest};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Retention {
     pub audio_until: Option<i64>,
     pub text_until: Option<i64>,
@@ -148,6 +149,34 @@ impl Vault {
         Ok(())
     }
 
+    pub fn revoke_in_library(&self, library: &str, device: &str) -> Result<()> {
+        if self.0.execute(
+            "UPDATE devices SET revoked=1 WHERE library=? AND id=? AND revoked=0",
+            [library, device],
+        )? != 1
+        {
+            return Err("device unavailable".into());
+        }
+        Ok(())
+    }
+    pub fn privacy_inventory(&mut self, library: &str) -> Result<serde_json::Value> {
+        let tx = self.0.transaction()?;
+        let values = |sql: &str| -> Result<Vec<String>> {
+            let mut stmt = tx.prepare(sql)?;
+            Ok(stmt
+                .query_map([library], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let devices = values("SELECT id FROM devices WHERE library=? AND revoked=0 ORDER BY id")?;
+        let recordings = values(
+            "SELECT recording FROM sessions s JOIN devices d ON s.device=d.id WHERE d.library=? ORDER BY recording",
+        )?;
+        let mut stmt = tx.prepare(
+            "SELECT participant,id FROM voice_grants WHERE library=? ORDER BY participant",
+        )?;
+        let grants=stmt.query_map([library],|r|Ok(serde_json::json!({"participant":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(serde_json::json!({"devices":devices,"recordings":recordings,"grants":grants}))
+    }
     pub fn sweep(&mut self) -> Result<()> {
         let tx = self
             .0

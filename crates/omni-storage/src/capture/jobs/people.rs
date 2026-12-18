@@ -58,6 +58,12 @@ impl Vault {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if *decision == Decision::Withdraw
+            && previous.is_some()
+            && &latest(&tx, library, participant)? != previous
+        {
+            return Err("stale withdrawal".into());
+        }
         if *decision == Decision::Allow {
             tx.query_row("SELECT 1 FROM devices WHERE library=?", [library], |_| {
                 Ok(())

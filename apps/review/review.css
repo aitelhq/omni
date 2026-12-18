@@ -548,3 +548,50 @@ form p {
     font-size: 12px;
   }
 }
+#privacy {
+  background: white;
+  border: 1px solid #dce5e1;
+  border-radius: 16px;
+  margin-bottom: 22px;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+#privacy summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#privacy label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+}
+#privacy select,
+#privacy input {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #cadad5;
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+  background: white;
+}
+.setting,
+.dates {
+  display: grid;
+  gap: 12px;
+  align-items: end;
+  margin: 14px 0;
+  grid-template-columns: 1fr 180px;
+}
+.dates {
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
+#privacy button {
+  margin: 4px;
+}
+@media (max-width: 600px) {
+  .setting {
+    grid-template-columns: 1fr;
+  }
+}

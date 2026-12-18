@@ -81,6 +81,7 @@ function exit() {
   view++;
   clearRecording();
   list.replaceChildren();
+  watched = [];
   token = "";
   el("login").hidden = false;
   el("workspace").hidden = btn("logout").hidden = true;
@@ -266,24 +267,48 @@ async function openItem(item: Item, refresh = false) {
     }
   }
 }
+let watched: { path: string; body: unknown; value: string }[] = [];
+async function validateVisible() {
+  if (!token || document.hidden) return;
+  const id = view;
+  try {
+    for (const entry of watched) {
+      const data = await (await api(entry.path, entry.body)).json();
+      if (id !== view) return;
+      if (JSON.stringify(data) !== entry.value) {
+        await load(entry.path === "search");
+        return;
+      }
+    }
+    if (current && view === id) await openItem(current, true);
+  } catch {
+    if (view === id) exit();
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stop();
+  else void validateVisible();
+});
 async function load(search = false, after?: unknown) {
   const id = ++view;
   if (!after) {
+    watched = [];
     list.replaceChildren();
     clearRecording();
   }
   btn("more").hidden = true;
   notice.textContent = "";
   try {
-    const data = await (
-      await (search
-        ? api("search", {
-            query: input("phrase").value,
-            speaker: input("speaker").value.trim() || undefined,
-          })
-        : api("recordings", { after }))
-    ).json();
+    const path = search ? "search" : "recordings";
+    const body = search
+      ? {
+          query: input("phrase").value,
+          speaker: input("speaker").value.trim() || undefined,
+        }
+      : { after };
+    const data = await (await api(path, body)).json();
     if (id !== view) return;
+    watched.push({ path, body, value: JSON.stringify(data) });
     el("heading").textContent = search ? "Matches" : "Recordings";
     const items: Item[] = search ? data : data.items;
     for (const item of items) {
@@ -343,5 +368,5 @@ btn("clear").onclick = () => {
   void load();
 };
 setInterval(() => {
-  if (token && current && !document.hidden) void openItem(current, true);
+  void validateVisible();
 }, 5000);

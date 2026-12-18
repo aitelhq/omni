@@ -64,6 +64,9 @@ enum Command {
     },
     /// Start a private, temporary loopback voice review session
     Review {
+        /// Enable destructive privacy operations for this library
+        #[arg(long)]
+        manage: bool,
         #[arg(long)]
         library: String,
     },
@@ -201,7 +204,9 @@ async fn main() -> Result<()> {
         Command::RemoveReader { id } => omni_server::vault(&home)?.remove_reader(&id)?,
         Command::RebuildSearch => println!("{}", omni_server::vault(&home)?.rebuild_search()?),
         Command::Timeline => omni_server::timeline::serve(home).await?,
-        Command::Review { library } => omni_server::review::serve(home, library).await?,
+        Command::Review { library, manage } => {
+            omni_server::review::serve(home, library, manage).await?
+        }
         Command::VoiceGroups { library } => {
             println!(
                 "{}",
