@@ -49,6 +49,9 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: cargo +stable build --locked -p omni-capture --features desktop --bin omni-capture
       - run: cargo +stable build --workspace --locked
       - run: cargo +stable test --workspace --locked
       - name: Record validation scope

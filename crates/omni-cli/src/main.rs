@@ -39,6 +39,12 @@ enum Command {
     RemoveReader { id: String },
     /// Start the private timeline API on a random loopback port
     Timeline,
+    /// Verify and archive committed PCM chunks as FLAC
+    Archive {
+        #[arg(long)]
+        library: String,
+        recording: String,
+    },
     /// Queue a JSON source-range request and print its job ID
     Enqueue { manifest: PathBuf },
     /// Match an exact queued job to a local adapter manifest before leasing
@@ -170,6 +176,10 @@ async fn main() -> Result<()> {
     match cli.command {
         #[cfg(feature = "postgres")]
         Command::ImportManaged => omni_server::import_managed(&home)?,
+        Command::Archive { library, recording } => println!(
+            "Archived {} chunks",
+            omni_server::with_vault(&home, |v| v.archive(&library, &recording))?
+        ),
         Command::Enqueue { manifest } => {
             let job = serde_json::from_reader(std::fs::File::open(manifest)?)?;
             println!("{}", omni_server::with_vault(&home, |v| v.enqueue(&job))?);

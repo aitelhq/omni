@@ -5,10 +5,22 @@ pub mod session;
 pub mod visual;
 use serde::{Deserialize, Serialize};
 
+/// Client monotonic offset and server wall time estimate at the first sample.
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Timing {
+    pub elapsed_us: u64,
+    pub server_ms: i64,
+    pub uncertainty_ms: Option<u64>,
+    pub gap_us: u64,
+}
+
 /// Header for one interleaved, signed 16-bit little-endian PCM chunk.
 /// Sample offsets and counts are measured in frames per channel.
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PcmHeader {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<Timing>,
     pub version: u16,
     pub recording_id: String,
     pub stream_id: String,

@@ -74,6 +74,7 @@ def main():
             docker("rm", prefix)
             start()
             for recording in [first, second]:
+                cli("archive", "--library", "demo", recording)
                 impact = json.loads(cli("preview", "--library", "demo", recording))
                 assert impact["chunks"] == 2 and impact["pcm_bytes"] == 19200
                 spec = dict(library="demo", recording=recording, start=4500, end=5100,

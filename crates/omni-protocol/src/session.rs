@@ -126,6 +126,7 @@ mod tests {
     }
     fn header() -> PcmHeader {
         PcmHeader {
+            timing: None,
             version: 1,
             recording_id: "r".into(),
             stream_id: "s".into(),

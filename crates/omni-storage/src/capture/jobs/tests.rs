@@ -887,3 +887,33 @@ fn older_backup_replays_deletion_and_failed_upgrades_publish_nothing() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn interrupted_archive_keeps_pcm_and_retries_without_changing_ranges() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut v = fixture(tmp.path())?;
+    for i in 0..2 {
+        v.0.execute(
+            "UPDATE chunks SET first_sample=?1*480,end_sample=(?1+1)*480,pcm=?2 WHERE seq=?1",
+            rusqlite::params![i, vec![i as u8; 960]],
+        )?;
+    }
+    v.0.execute_batch("CREATE TRIGGER interrupt AFTER UPDATE OF codec ON chunks WHEN new.seq=1 BEGIN SELECT RAISE(ABORT,'interrupted'); END;")?;
+    assert!(v.archive("demo", "rec").is_err());
+    let row: (String, Vec<u8>) =
+        v.0.query_row("SELECT codec,pcm FROM chunks WHERE seq=1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    assert_eq!(row, ("pcm".into(), vec![1; 960]));
+    v.0.execute_batch("DROP TRIGGER interrupt")?;
+    assert_eq!(v.archive("demo", "rec")?, 1);
+    assert_eq!(v.archive("demo", "rec")?, 0);
+    v.enqueue(&Job {
+        start: 479,
+        end: 481,
+        ..job()
+    })?;
+    let (id, token) = claim(&mut v, &tmp.path().join("lease"))?;
+    assert_eq!(v.input(&id, &token)?, [0, 0, 1, 1]);
+    Ok(())
+}

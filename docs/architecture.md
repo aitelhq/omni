@@ -108,6 +108,8 @@ All five targets require physical device tests. Backend choices are candidates t
 
 Raspberry Pi Zero 2 W is a separate Linux ARM64 feasibility test. Its results do not gate the five target platforms.
 
+See the [current implementation and verification matrix](audio-capture.md) for supported builds and remaining hardware checks.
+
 ### Capture pipeline
 
 1. **Native input.** Require permission and an explicit local start. Let the user choose an available built-in or external microphone. Show the actual route, recording state and any conversion. Keep start, pause, resume and stop accessible. Stop reading immediately on pause, stop or permission loss. Never silently switch to another microphone.

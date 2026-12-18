@@ -1,0 +1,29 @@
+name: OmniRecorder
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  OmniRecorder:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - ../../target/mobile/omni_capture.swift
+    dependencies:
+      - framework: ../../target/mobile/OmniCapture.xcframework
+        embed: false
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: io.aitelecom.omni.capture
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64"
+        SWIFT_VERSION: 5.0
+        GENERATE_INFOPLIST_FILE: NO
+        OTHER_LDFLAGS: "$(inherited) -framework Security -framework SystemConfiguration"
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Omni Capture
+        NSMicrophoneUsageDescription: Record microphone audio when you tap Start and upload it to your private Omni server.
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
