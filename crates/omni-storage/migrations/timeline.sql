@@ -86,3 +86,14 @@ CREATE TABLE IF NOT EXISTS image_text(
  image TEXT PRIMARY KEY REFERENCES visuals(id) ON DELETE CASCADE,
  regions TEXT NOT NULL
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS recovery_identity(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), origin TEXT NOT NULL, revision INTEGER NOT NULL
+) STRICT;
+INSERT OR IGNORE INTO recovery_identity VALUES(1,lower(hex(randomblob(32))),0);
+CREATE TRIGGER IF NOT EXISTS deletion_revision AFTER INSERT ON deletions BEGIN
+ UPDATE recovery_identity SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS retention_revision AFTER UPDATE ON lifetimes BEGIN
+ UPDATE recovery_identity SET revision=revision+1;
+END;

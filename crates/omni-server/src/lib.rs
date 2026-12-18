@@ -206,13 +206,18 @@ pub fn revoke(home: &Path, device: &str) -> Result<()> {
     with_vault(home, |v| v.revoke(device))
 }
 
-pub fn snapshot(home: &Path, archive: &Path, restore: bool) -> Result<()> {
+pub fn recovery_policy(home: &Path, out: &Path) -> Result<()> {
+    let secret = key(home)?;
+    with_vault(home, |v| v.recovery_policy(out, &secret))
+}
+
+pub fn snapshot(home: &Path, archive: &Path, policy: Option<&Path>) -> Result<()> {
     directory(home)?;
     let _lock = acquire(home)?.ok_or("stop the server before backup or restore")?;
     directory(&home.join("data"))?;
     let db = home.join("data/capture.db");
     if home.join("managed.json").try_exists()? {
-        if restore {
+        if policy.is_some() {
             return Err("restore into a fresh standalone profile first".into());
         }
         #[cfg(feature = "postgres")]
@@ -229,12 +234,10 @@ pub fn snapshot(home: &Path, archive: &Path, restore: bool) -> Result<()> {
         #[cfg(not(feature = "postgres"))]
         return Err("build with the postgres feature".into());
     }
-    let (from, to) = if restore {
-        (archive, db.as_path())
-    } else {
-        (db.as_path(), archive)
-    };
-    omni_storage::capture::snapshot(from, to, &key(home)?, restore)
+    match policy {
+        Some(plan) => omni_storage::capture::recovery::restore(archive, &db, &key(home)?, plan),
+        None => omni_storage::capture::snapshot(&db, archive, &key(home)?, false),
+    }
 }
 
 pub async fn serve(home: &Path) -> Result<()> {
