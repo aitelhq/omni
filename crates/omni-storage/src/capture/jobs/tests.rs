@@ -776,3 +776,77 @@ fn visual_search_maps_offsets_and_hides_deleted_pixels() -> Result<()> {
     assert!(v.with_reader(&local, |r| r.visuals(None, None))?.is_empty());
     Ok(())
 }
+
+#[cfg(feature = "postgres")]
+#[test]
+#[ignore = "requires an isolated PostgreSQL instance"]
+fn postgres_and_sqlite_contract() -> Result<()> {
+    use crate::capture::managed::Managed;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("capture.db");
+    let key = root.join("key");
+    let config = fs::read(std::env::var("OMNI_TEST_MANAGED")?)?;
+    let mut config: serde_json::Value = serde_json::from_slice(&config)?;
+    config["namespace"] = serde_json::Value::String(random()?.to_string());
+    let pg: Managed = serde_json::from_value(config)?;
+    let mut v = fixture(root)?;
+    v.add_reader("reader", "demo", &root.join("reader"))?;
+    let session = v.login("reader", &fs::read_to_string(root.join("reader"))?)?;
+    drop(v);
+    pg.import(&path, &key)?;
+    assert!(pg.import(&path, &key).is_err());
+    let contract = |v: &mut Vault, file: &str| -> Result<Vec<u8>> {
+        let id = v.enqueue(&job())?;
+        let (_, token) = claim(v, &root.join(file))?;
+        let bytes = v.input(&id, &token)?;
+        let result = Submission {
+            output: Output::Transcript {
+                text: "서울 library".into(),
+            },
+            ..output()
+        };
+        v.complete(&id, &token, &result)?;
+        v.complete(&id, &token, &result)?;
+        assert!(v.listening("other", "rec").is_err());
+        v.with_reader(&session, |r| {
+            for q in ["서 울", "LIBRARY", "서울library"] {
+                assert_eq!(
+                    r.search(&search::Search {
+                        query: q.into(),
+                        ..Default::default()
+                    })?
+                    .len(),
+                    1
+                )
+            }
+            assert_eq!(r.audio("rec", 1, 3, false)?.2, bytes);
+            Ok(())
+        })?;
+        Ok(bytes)
+    };
+    let standalone = contract(&mut Vault::open(&path, &key)?, "one")?;
+    let managed = pg.run(&key, |v| contract(v, "two"))?;
+    assert_eq!(standalone, managed);
+    let manifest = |v: &mut Vault| -> Result<(u64, u64, String)> {
+        let report = v.preview("demo", "rec")?;
+        let pcm = v.with_reader(&session, |r| r.audio("rec", 0, 4, false))?.2;
+        Ok((
+            report.chunks,
+            report.artifacts,
+            hex::encode(ring::digest::digest(&ring::digest::SHA256, &pcm)),
+        ))
+    };
+    let baseline = manifest(&mut Vault::open(&path, &key)?)?;
+    assert_eq!(pg.run(&key, manifest)?, baseline);
+    let rollback = root.join("rollback");
+    pg.export(&key, &rollback)?;
+    let mut copy = Vault::open(&rollback, &key)?;
+    assert_eq!(manifest(&mut copy)?, baseline);
+    assert_eq!(
+        copy.with_reader(&session, |r| r.audio("rec", 1, 3, false))?
+            .2,
+        standalone
+    );
+    Ok(())
+}

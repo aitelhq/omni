@@ -115,3 +115,5 @@ See [Local timeline](docs/timeline.md) for reader accounts, recording queries an
 See [Local memory](docs/memory.md) for source-linked summaries.
 
 See [Visual sources](docs/vision.md) for optional image attachment, offline OCR and timeline navigation.
+
+The optional [PostgreSQL profile](docs/managed.md) stores encrypted pages for small-vault migration and parity testing.

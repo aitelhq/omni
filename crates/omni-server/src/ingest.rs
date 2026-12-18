@@ -20,9 +20,22 @@ use tokio::{
     time::{interval, timeout},
 };
 
+enum Backend {
+    Local(Vault),
+    Managed(std::path::PathBuf),
+}
+impl Backend {
+    fn run<T: Send>(&mut self, work: impl FnOnce(&mut Vault) -> Result<T> + Send) -> Result<T> {
+        match self {
+            Self::Local(v) => work(v),
+            Self::Managed(home) => super::with_vault(home, work),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct StateDb {
-    vault: Arc<Mutex<Vault>>,
+    vault: Arc<Mutex<Backend>>,
     slots: Arc<Semaphore>,
 }
 
@@ -34,13 +47,19 @@ impl StateDb {
         let v = self.vault.clone();
         tokio::task::spawn_blocking(move || {
             let mut guard = v.lock().map_err(|_| "storage unavailable")?;
-            f(&mut guard)
+            guard.run(f)
         })
         .await?
     }
 }
 
-pub fn router(vault: Vault) -> Router {
+pub fn router(home: &std::path::Path) -> Result<Router> {
+    let vault = if home.join("managed.json").try_exists()? {
+        super::with_vault(home, |_| Ok(()))?;
+        Backend::Managed(home.to_owned())
+    } else {
+        Backend::Local(super::vault(home)?)
+    };
     let state = StateDb {
         vault: Arc::new(Mutex::new(vault)),
         slots: Arc::new(Semaphore::new(32)),
@@ -53,7 +72,7 @@ pub fn router(vault: Vault) -> Router {
             let Some(vault) = weak.upgrade() else { break };
             let result = tokio::task::spawn_blocking(move || {
                 let mut v = vault.lock().map_err(|_| "unavailable")?;
-                v.sweep()
+                v.run(|db| db.sweep())
             })
             .await;
             if !matches!(result, Ok(Ok(()))) {
@@ -61,14 +80,14 @@ pub fn router(vault: Vault) -> Router {
             }
         }
     });
-    Router::new()
+    Ok(Router::new()
         .route("/v1/upload", get(upgrade))
         .route("/v1/jobs/{id}/input", get(input))
         .route(
             "/v1/jobs/{id}/result",
             post(result).layer(axum::extract::DefaultBodyLimit::max(65536)),
         )
-        .with_state(state)
+        .with_state(state))
 }
 
 fn credential(headers: &HeaderMap) -> std::result::Result<String, StatusCode> {
