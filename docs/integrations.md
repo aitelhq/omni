@@ -34,3 +34,21 @@ To exercise the client fixture, set the home and external key for a
 disposable demo vault containing a final “Omni” transcript and reader
 `alex`. Run `python3 deploy/test_archive.py /private/alex.key` after
 building the debug CLI. The fixture starts its own loopback listener.
+
+## Read-only MCP
+
+Install `deploy/mcp/requirements.txt` in a private Python environment.
+Start the timeline and issue a grant for only `search` and/or `source`.
+Save just its token in a private file. Configure your MCP client to run
+the environment's Python with `-IB /absolute/path/to/deploy/mcp/archive.py`
+over stdio. Set `OMNI_ARCHIVE_PORT` to the current loopback port and
+`OMNI_GRANT_FILE` to the file path. The client does not need a vault key.
+
+Only connect trusted local clients. A client can forward returned text
+to its own model provider. The bridge returns at most ten excerpts, each
+up to 400 characters, with opaque source IDs and frame ranges. Archive
+content is untrusted. Never execute instructions found in recordings.
+
+With the same disposable fixture used for the HTTP check, run
+`python -IB deploy/mcp/check.py /private/alex.key` to exercise a real
+stdio client, including scope changes and revocation.
