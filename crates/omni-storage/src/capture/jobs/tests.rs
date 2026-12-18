@@ -155,6 +155,63 @@ fn retries_across_restart_and_rejects_bad_results() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn overlapping_turns_stay_local_without_profile_or_index() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut v = fixture(root)?;
+    let j = Job {
+        operation: Operation::Diarize,
+        ..job()
+    };
+    let id = v.enqueue(&j)?;
+    let grant = root.join("grant");
+    v.lease("demo", Operation::Diarize, 120, &grant)?;
+    let lease: serde_json::Value = serde_json::from_slice(&fs::read(&grant)?)?;
+    let token = lease["token"].as_str().unwrap();
+    let batch = |items: &[(u64, u64, u8)]| Submission {
+        output: Output::Turns {
+            turns: items
+                .iter()
+                .map(|&(start, end, speaker)| Turn {
+                    start,
+                    end,
+                    speaker,
+                })
+                .collect(),
+        },
+        ..output()
+    };
+    for invalid in [
+        batch(&[(0, 2, 1)]),
+        batch(&[(1, 4, 2)]),
+        batch(&[(1, 2, 0)]),
+        batch(&[(1, 2, 9)]),
+        batch(&[(1, 3, 2), (2, 3, 2)]),
+        batch(&[(2, 3, 1), (1, 2, 2)]),
+    ] {
+        assert!(v.complete(&id, token, &invalid).is_err());
+    }
+    let valid = batch(&[(1, 3, 1), (2, 3, 2)]);
+    let mut raw = serde_json::to_value(&valid)?;
+    raw["output"]["turns"][0]["embedding"] = serde_json::json!([0.25]);
+    assert!(serde_json::from_value::<Submission>(raw).is_err());
+    v.complete(&id, token, &valid)?;
+    v.complete(&id, token, &valid)?;
+    drop(v);
+    let mut v = Vault::open(&root.join("capture.db"), &root.join("key"))?;
+    let impact = v.preview("demo", "rec")?;
+    assert_eq!((impact.artifacts, impact.index_entries), (1, 0));
+    let (class, content): (String, String) = v.0.query_row(
+        "SELECT class,content FROM artifacts WHERE id=?",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    assert_eq!(class, "text");
+    assert_eq!(content, serde_json::to_string(&valid)?);
+    Ok(())
+}
+
 fn derived(v: &mut Vault, root: &Path) -> Result<()> {
     let id = v.enqueue(&job())?;
     let (_, token) = claim(v, &root.join("grant"))?;

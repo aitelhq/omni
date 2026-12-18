@@ -38,3 +38,5 @@ The existing `omni lease` command remains available for operation-based FIFO dis
 Run `cargo test --workspace --locked` and the container procedure in [deployment.md](deployment.md). The offline smoke test discovers both adapters without network access, routes live and backfill jobs across PCM chunk boundaries and compares each emitted digest with the expected input prefix.
 
 For Korean and English transcription on Apple Silicon, see [local streaming transcription](transcription.md).
+
+For independent recording-local speaker turns, see [diarization](diarization.md).

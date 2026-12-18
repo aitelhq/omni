@@ -48,6 +48,36 @@ pub struct Word {
     pub text: String,
 }
 
+/// Speaker slots have meaning only in the parent recording.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Turn {
+    pub start: u64,
+    pub end: u64,
+    pub speaker: u8,
+}
+
+fn valid_turns(j: &Job, turns: &[Turn]) -> bool {
+    let mut ends = [j.start; 8];
+    let mut previous = j.start;
+    for turn in turns {
+        if !(1..=8).contains(&turn.speaker)
+            || turn.start < previous
+            || turn.end <= turn.start
+            || turn.end > j.end
+        {
+            return false;
+        }
+        let last = &mut ends[usize::from(turn.speaker - 1)];
+        if turn.start < *last {
+            return false;
+        }
+        *last = turn.end;
+        previous = turn.start;
+    }
+    true
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Output {
@@ -58,6 +88,9 @@ pub enum Output {
         text: String,
         words: Vec<Word>,
         revision: u32,
+    },
+    Turns {
+        turns: Vec<Turn>,
     },
     Speaker {
         label: String,
@@ -110,6 +143,11 @@ fn validate(j: &Job, r: &Submission) -> Result<()> {
                 w.start >= r.start && w.start < w.end && w.end <= r.end && !w.text.trim().is_empty()
             })
             && words.windows(2).all(|pair| pair[0].start <= pair[1].start) =>
+        {
+            Ok(())
+        }
+        (Output::Turns { turns }, Operation::Diarize)
+            if r.start == j.start && r.end == j.end && valid_turns(j, turns) =>
         {
             Ok(())
         }
