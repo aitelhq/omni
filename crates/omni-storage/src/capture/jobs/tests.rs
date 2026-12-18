@@ -362,7 +362,7 @@ fn listening_tracks_attempts_holes_and_retention_without_secrets() -> Result<()>
     assert_eq!(v.listening("demo", "rec")?["jobs"][0]["state"], "expired");
     let (_, new) = claim(&mut v, &tmp.path().join("retry"))?;
     v.complete(&id, &new, &output())?;
-    v.0.execute("INSERT INTO chunks VALUES('stream',3,9,10,x'0000')", [])?;
+    v.0.execute("INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm) VALUES('stream',3,9,10,x'0000')", [])?;
     let view = v.listening("demo", "rec")?;
     assert_eq!(view["committed"], serde_json::json!([[0, 4], [9, 10]]));
     assert_eq!(view["jobs"][0]["attempt"], 2);
