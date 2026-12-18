@@ -76,3 +76,15 @@ vault sweep also purges any other expired classes. Backups remain separate.
 
 The visible timeline rechecks pages and search results every five seconds
 and when returning to the tab. Access checks apply immediately on the server.
+
+## Keyboard and accessibility checks
+
+Press Ctrl+K or Command+K to focus search. Submit a phrase with Enter.
+Tab past speaker, Search and All recordings to a match. Enter opens the
+recording and moves focus to playback when available. Press Space to pause,
+then Tab to the position slider. Arrow keys move by a second. Space toggles
+playback on the slider. Tab into the transcript and use Enter to seek.
+
+With a screen reader, check the result count and recording status. The
+transcript region and elapsed time are outside the live status, so a
+revision should not trigger narration of the entire transcript.

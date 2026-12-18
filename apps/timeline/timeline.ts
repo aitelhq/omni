@@ -87,6 +87,7 @@ function exit() {
   el("workspace").hidden = btn("logout").hidden = true;
   input("phrase").value = input("speaker").value = "";
   notice.textContent = "Sign in to continue.";
+  input("account").focus();
 }
 function position(frame: number) {
   seek.value = String(frame);
@@ -95,6 +96,7 @@ function position(frame: number) {
       clock(frame, current.sample_rate_hz) +
       " / " +
       clock(+seek.max, current.sample_rate_hz);
+    seek.setAttribute("aria-valuetext", el("position").textContent!);
     play.disabled = !current.committed.some(
       ([a, b]) => frame >= a && frame < b,
     );
@@ -232,6 +234,7 @@ function render(s: Snapshot, frame: number) {
       out.text ?? "",
     );
     b.className = "line";
+    b.dataset.range = String(line.start);
     b.disabled = !s.committed.some(
       ([a, b]) => a <= line.start && line.start < b,
     );
@@ -254,10 +257,24 @@ async function openItem(item: Item, refresh = false) {
     if (id !== request) return;
     if (refresh && JSON.stringify(current) === JSON.stringify(snap)) return;
     if (refresh && !snap.audio_available) stop();
+    const focused = transcript.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement).dataset.range
+      : undefined;
     render(
       snap,
       refresh ? +seek.value : (item.start ?? snap.committed[0]?.[0] ?? 0),
     );
+    if (!refresh) {
+      (play.disabled || el("transport").hidden ? el("title") : play).focus();
+      notice.textContent = snap.audio_available
+        ? "Recording loaded."
+        : "Recording loaded. Audio unavailable.";
+    } else if (focused) {
+      const replacement = Array.from(
+        transcript.querySelectorAll<HTMLButtonElement>(".line"),
+      ).find((b) => b.dataset.range === focused && !b.disabled);
+      (replacement ?? el("title")).focus({ preventScroll: true });
+    }
     if (!refresh && item.start !== undefined && !play.disabled) await listen();
   } catch {
     if (id === request) {
@@ -326,6 +343,11 @@ async function load(search = false, after?: unknown) {
       };
       list.append(b);
     }
+    notice.textContent =
+      list.children.length +
+      " " +
+      (search ? "matches" : "recordings") +
+      " shown.";
     if (!list.children.length)
       list.textContent = search ? "No matches" : "No recordings";
     if (data.next) {
@@ -349,6 +371,7 @@ el("login").onsubmit = async (e) => {
     el("login").hidden = true;
     el("workspace").hidden = btn("logout").hidden = false;
     await load();
+    if (token) input("phrase").focus();
   } catch {
     notice.textContent = "Check the reader ID and key.";
   } finally {
@@ -370,3 +393,35 @@ btn("clear").onclick = () => {
 setInterval(() => {
   void validateVisible();
 }, 5000);
+
+document.addEventListener("keydown", (event) => {
+  if (!token || event.isComposing) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    input("phrase").focus();
+    input("phrase").select();
+    return;
+  }
+  if (event.target !== seek || !current) return;
+  if (event.key === " ") {
+    event.preventDefault();
+    if (!event.repeat) play.click();
+    return;
+  }
+  const direction =
+    event.key === "ArrowRight" || event.key === "ArrowUp"
+      ? 1
+      : event.key === "ArrowLeft" || event.key === "ArrowDown"
+        ? -1
+        : 0;
+  if (direction) {
+    event.preventDefault();
+    stop();
+    position(
+      Math.min(
+        +seek.max,
+        Math.max(0, +seek.value + direction * current.sample_rate_hz),
+      ),
+    );
+  }
+});
