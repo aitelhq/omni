@@ -43,3 +43,18 @@ Only the latest completed job per exact source interval is searchable.
 The encrypted index is scanned within the reader's library. To remove
 superseded entries and reconstruct the index, run `omni rebuild-search`
 as the operator. The rebuild runs in one transaction across all libraries.
+
+## Browser client
+
+Open the printed URL, sign in and select a recording. Search for a phrase
+and optionally enter a confirmed speaker name. Select a match to start at
+its first aligned word. Use the position control for context. Playback
+stops at a gap. Select a later passage to resume on the other side.
+
+The view checks the selected recording every five seconds while visible.
+It shows committed revisions and processing state. In-flight hypotheses
+from a worker's private event pipe are not persisted or exposed. Speaker
+names indicate spans intersecting the line. Unknown speakers, overlapping
+turns, gaps and unavailable media are identified separately.
+
+After editing the client, run `tsc -p apps/timeline` and rebuild the CLI.

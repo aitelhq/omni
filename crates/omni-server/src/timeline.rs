@@ -154,6 +154,30 @@ pub async fn serve(home: PathBuf) -> Result<()> {
     let tcp = TcpListener::bind("127.0.0.1:0").await?;
     let host = tcp.local_addr()?.to_string();
     let app = Router::new()
+        .route(
+            "/",
+            get(|| async {
+                axum::response::Html(include_str!("../../../apps/timeline/index.html"))
+            }),
+        )
+        .route(
+            "/timeline.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../../../apps/timeline/timeline.js"),
+                )
+            }),
+        )
+        .route(
+            "/timeline.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("../../../apps/timeline/timeline.css"),
+                )
+            }),
+        )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/search", post(search))

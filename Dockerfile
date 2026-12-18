@@ -3,6 +3,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY apps/review/index.html apps/review/review.js apps/review/review.css ./apps/review/
+COPY apps/timeline/index.html apps/timeline/timeline.js apps/timeline/timeline.css ./apps/timeline/
 COPY deploy/voice/worker.py deploy/voice/requirements.txt ./deploy/voice/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
