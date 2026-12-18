@@ -81,3 +81,8 @@ CREATE VIEW IF NOT EXISTS visible_images AS
  JOIN devices d ON d.id=s.device JOIN lifetimes l ON l.stream=s.id
  WHERE l.audio_removed=0 AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
  AND (l.text_until IS NULL OR l.text_until>unixepoch());
+
+CREATE TABLE IF NOT EXISTS image_text(
+ image TEXT PRIMARY KEY REFERENCES visuals(id) ON DELETE CASCADE,
+ regions TEXT NOT NULL
+) STRICT;

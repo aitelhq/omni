@@ -33,3 +33,20 @@ sensitive windows, embedded content and notifications.
 Synthetic Chromium capture checks exercised monitor rejection, interrupted
 tracks, cropping and saving. Actual OS permission dialogs, physical displays
 and platform-specific window exclusion still need verification.
+
+## Offline OCR
+
+Build the optional Tesseract image on the local Docker daemon. Review the
+image and use only a trusted local daemon. During processing the worker has
+no network, host mounts, database key, device credentials or Docker socket.
+
+```sh
+docker build -t omni-ocr:local deploy/ocr
+omni ocr --library demo
+```
+
+Each invocation processes one pending PNG, returning the frame number,
+capture time and text boxes in source pixels with a top-left origin.
+Run again until it returns `null`. Keep stdout private. A failed job can be
+retried. The server validates coordinates and checks the source again
+before committing. Removal and expiry of the image invalidate all regions.
