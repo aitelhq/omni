@@ -116,12 +116,28 @@ fn migrate(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn migrate_people(c: &Connection) -> Result<()> {
+    c.execute_batch(include_str!("../migrations/people.sql"))?;
+    if c.table_exists(None, "voice_names")? {
+        // Import each earlier decision, including conflicts on replayed spans.
+        c.execute_batch(
+            "INSERT INTO voice_edits(stream,grant_id,first_sample,end_sample,decision,name,confirmed_at)
+             SELECT j.stream,p.grant_id,p.first_sample,p.end_sample,n.decision,n.name,min(n.confirmed_at)
+             FROM voice_names n JOIN voice_profiles p ON p.id=n.profile JOIN jobs j ON j.id=p.job
+             GROUP BY j.stream,p.grant_id,p.first_sample,p.end_sample,n.decision,n.name;
+             DROP VIEW IF EXISTS reviewable_voices;
+             DROP TABLE voice_names;"
+        )?;
+    }
+    Ok(())
+}
+
 impl Vault {
     pub fn open(path: &Path, key: &Path) -> Result<Self> {
         let mut c = encrypted(path, key)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         migrate(&tx)?;
-        tx.execute_batch(include_str!("../migrations/people.sql"))?;
+        migrate_people(&tx)?;
         tx.commit()?;
         Ok(Self(c))
     }
@@ -323,7 +339,7 @@ pub fn snapshot(from: &Path, to: &Path, key: &Path, restore: bool) -> Result<()>
         }
         if restore {
             migrate(&target)?;
-            target.execute_batch(include_str!("../migrations/people.sql"))?;
+            migrate_people(&target)?;
             // An offline backup may predate a withdrawal. Require fresh opt-in.
             target.execute_batch(
                 "INSERT INTO consent_events(id,library,participant,scope,decision,evidence)

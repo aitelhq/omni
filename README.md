@@ -101,7 +101,7 @@ Think of how a photo library groups familiar faces. Omni applies the same idea t
 
 Within a recording, speaker diarization tracks who spoke when. Across recordings, the system compares voice patterns from clear passages where only one person is speaking. Uncertain matches stay separate until you review them.
 
-Run `omni review --library demo` to [review suggested voices locally](docs/voice-review.md). Listen to the permitted clips before confirming a name. The decision applies to the listed spans across earlier recordings. Leave mixed groups unconfirmed. Merging groups and moving individual clips are tracked in [#23](https://github.com/aitelhq/omni/issues/23).
+Run `omni review --library demo` to [review suggested voices locally](docs/voice-review.md). Listen to the permitted clips before confirming a name. The decision applies to the listed spans across earlier recordings. Use **Edit group** to move one clip, split out a new speaker or merge into a confirmed group. A rerun keeps names on exact source spans. Overlapping spans with changed boundaries appear under **Needs review**.
 
 ## Control over recording and retention
 

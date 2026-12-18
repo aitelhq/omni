@@ -77,6 +77,7 @@ fn purge(c: &Connection) -> Result<()> {
              SELECT 1 FROM lifetimes l WHERE l.stream=jobs.stream
              AND (l.audio_removed=1 OR (l.text_until<=unixepoch() AND jobs.operation!='checksum'))
          );
+         DELETE FROM voice_edits WHERE stream IN (SELECT stream FROM lifetimes WHERE profile_until<=unixepoch());
          DELETE FROM voice_profiles WHERE id NOT IN (SELECT id FROM eligible_profiles);
          DELETE FROM artifacts WHERE EXISTS (
              SELECT 1 FROM jobs j JOIN lifetimes l ON l.stream=j.stream

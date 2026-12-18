@@ -182,7 +182,160 @@ function player(clip, index, recording, version) {
     };
     return node;
 }
-function render() {
+function stateLabel(g) {
+    return g.needs_review
+        ? "Needs review"
+        : g.clips.length === 1
+            ? "Unlinked"
+            : "Suggested";
+}
+function selection(g) {
+    return { decision: g.decision, profiles: g.clips.map((c) => c.id) };
+}
+function editor(group, clips, action, targets) {
+    const bar = el("div", "", "editbar");
+    const switcher = el("div", "", "modes");
+    const labels = {
+        move: "Move clip",
+        split: "Split group",
+        merge: "Merge group",
+    };
+    for (const mode of Object.keys(labels)) {
+        if (mode === "split"
+            ? group.clips.length < 2
+            : !targets.length || (mode === "merge" && group.clips.length === 1))
+            continue;
+        const button = el("button", labels[mode]);
+        button.setAttribute("aria-pressed", String(mode === action));
+        button.onclick = () => {
+            if (!saving)
+                render(mode);
+        };
+        switcher.append(button);
+    }
+    const instructions = {
+        move: "Select one clip to move. Other clips keep their names.",
+        split: "Select clips for a new speaker. Leave at least one here.",
+        merge: "All listed clips will take the destination speaker’s name.",
+    };
+    bar.append(switcher, el("p", instructions[action]));
+    const form = document.createElement("form");
+    const submit = el("div", "", "submit");
+    const select = document.createElement("select"), input = document.createElement("input");
+    const field = action === "split" ? input : select;
+    field.id = "destination";
+    field.required = true;
+    input.placeholder = "Enter a new name";
+    input.maxLength = 80;
+    input.autocomplete = "off";
+    select.add(new Option("Choose a speaker", ""));
+    targets.forEach((g, i) => select.add(new Option(label(g) +
+        " · " +
+        count(g.clips.length, "clip") +
+        " · " +
+        g.clips[0].recording.slice(0, 6), String(i))));
+    const title = document.createElement("label");
+    title.htmlFor = field.id;
+    title.textContent =
+        action === "split" ? "New speaker name" : "Destination speaker";
+    const apply = document.createElement("button");
+    apply.className = "primary";
+    const summary = el("p");
+    const chosen = new Set();
+    function update() {
+        const n = action === "merge" ? group.clips.length : chosen.size;
+        const dest = action === "split"
+            ? input.value.trim()
+            : targets[Number(select.value)]?.name;
+        apply.disabled =
+            !field.value.trim() ||
+                n === 0 ||
+                (action === "split" && n === group.clips.length) ||
+                saving;
+        apply.textContent =
+            action === "move"
+                ? "Move clip"
+                : action === "split"
+                    ? "Create group"
+                    : "Merge groups";
+        summary.textContent =
+            action === "split" && n === group.clips.length
+                ? "Leave at least one clip in the original group."
+                : count(n, "clip") +
+                    (dest && field.value
+                        ? " will be assigned to " + dest + "."
+                        : " selected.");
+    }
+    if (action !== "merge") {
+        clips.querySelectorAll("article").forEach((row, i) => {
+            const pick = document.createElement("input");
+            pick.type = action === "move" ? "radio" : "checkbox";
+            pick.name = "pick";
+            pick.setAttribute("aria-label", "Select clip " + (i + 1));
+            const id = group.clips[i].id;
+            pick.onchange = () => {
+                if (action === "move")
+                    chosen.clear();
+                if (pick.checked)
+                    chosen.add(id);
+                else
+                    chosen.delete(id);
+                update();
+            };
+            const meta = get(".meta", row);
+            const wrapper = document.createElement("label");
+            wrapper.append(pick, get("strong", row));
+            meta.prepend(wrapper);
+        });
+    }
+    field.oninput = update;
+    field.onchange = update;
+    update();
+    submit.append(field, apply);
+    form.append(title, submit, summary);
+    form.onsubmit = async (event) => {
+        event.preventDefault();
+        if (saving || apply.disabled)
+            return;
+        if (loading) {
+            notice.textContent = "Refreshing clips. Try again in a moment.";
+            return;
+        }
+        const target = targets[Number(select.value)];
+        const body = action === "split"
+            ? { clips: [...chosen], name: input.value.trim() }
+            : {
+                target: selection(target),
+                ...(action === "move" ? { clip: [...chosen][0] } : {}),
+            };
+        saving = true;
+        apply.disabled = true;
+        stop();
+        try {
+            await api("correct", { action, source: selection(group), ...body });
+            confirmed = true;
+            const destination = action === "split" ? [...chosen][0] : key(target);
+            notice.textContent = {
+                move: "Clip moved.",
+                split: "New speaker group created.",
+                merge: "Speaker groups merged.",
+            }[action];
+            saving = false;
+            await refresh(true, destination);
+        }
+        catch {
+            notice.textContent =
+                "Changes not saved. Check the current groups before trying again.";
+            saving = false;
+            await refresh(true);
+        }
+        finally {
+            saving = false;
+        }
+    };
+    detail.append(bar, clips, form);
+}
+function render(edit) {
     stop();
     epoch++;
     const visible = groups.filter((g) => Boolean(g.name) === confirmed);
@@ -206,7 +359,11 @@ function render() {
         const button = el("button", "", "voice");
         button.setAttribute("aria-pressed", String(g === selected));
         const text = el("span");
-        text.append(el("b", label(g)), el("small", count(recordings(g), "recording")));
+        text.append(el("b", label(g)), el("small", g.needs_review
+            ? "Needs review"
+            : !g.name && g.clips.length === 1
+                ? "Unlinked"
+                : count(recordings(g), "recording")));
         button.append(seal(g), text);
         button.onclick = () => {
             if (!saving && selected !== g) {
@@ -222,7 +379,7 @@ function render() {
         const empty = el("div", "", "empty");
         empty.append(seal(), el("h2", confirmed ? "No confirmed voices" : "No suggestions to review"), el("p", confirmed
             ? "Names you confirm will appear here."
-            : "Suggestions need eligible clips from at least two recordings."));
+            : "No unconfirmed clips are available."));
         detail.append(empty);
         return;
     }
@@ -231,7 +388,7 @@ function render() {
         inline: "nearest",
     });
     const identity = el("div", "", "identity"), info = el("div"), title = el("div", "", "title");
-    title.append(el("h2", label(group)), el("span", confirmed ? "✓ Confirmed" : "Suggested", confirmed ? "tag done" : "tag"));
+    title.append(el("h2", label(group)), el("span", confirmed ? "✓ Confirmed" : stateLabel(group), confirmed ? "tag done" : "tag"));
     info.append(title, el("p", count(recordings(group), "recording") +
         " · " +
         count(group.clips.length, "clip")));
@@ -240,7 +397,23 @@ function render() {
     clips.append(el("h3", "Voice clips"));
     const recordingIds = [...new Set(group.clips.map((c) => c.recording))];
     group.clips.forEach((c, i) => clips.append(player(c, i, recordingIds.indexOf(c.recording) + 1, epoch)));
-    detail.append(identity, clips);
+    const targets = groups.filter((g) => g.name && g !== group);
+    if (targets.length || group.clips.length > 1) {
+        const control = el("button", edit ? "Cancel" : "Edit group", "outline edit");
+        control.onclick = () => {
+            if (!saving)
+                render(edit ? undefined : targets.length ? "move" : "split");
+        };
+        identity.append(control);
+    }
+    detail.append(identity);
+    if (group.needs_review)
+        detail.append(el("p", "This clip overlaps an earlier decision. Listen before assigning a name.", "warning"));
+    if (edit) {
+        editor(group, clips, edit, targets);
+        return;
+    }
+    detail.append(clips);
     if (confirmed)
         return;
     const form = template("#naming");
@@ -285,7 +458,7 @@ function render() {
     };
     detail.append(form);
 }
-async function refresh(force = false) {
+async function refresh(force = false, focus) {
     if (loading || saving)
         return;
     loading = true;
@@ -301,7 +474,7 @@ async function refresh(force = false) {
             notice.textContent = "";
         groups = data.groups;
         groups.forEach(ordinal);
-        selected = groups.find((g) => key(g) === old);
+        selected = groups.find((g) => focus ? g.clips.some((c) => c.id === focus) : key(g) === old);
         revision = next;
         get("#library").textContent = data.library;
         get("#workspace").hidden = false;
