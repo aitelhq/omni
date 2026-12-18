@@ -9,8 +9,8 @@
   </head>
   <body>
     <header>
-      <b><span class="mark">ıIIı</span> Omni</b><span>Timeline</span
-      ><button id="logout" hidden>Sign out</button>
+      <b><span aria-hidden="true" class="mark">ıIIı</span> Omni</b
+      ><span>Timeline</span><button id="logout" hidden>Sign out</button>
     </header>
     <main>
       <form id="login">
@@ -31,10 +31,11 @@
       <p role="status" id="status"></p>
       <section id="workspace" hidden>
         <h1>Timeline</h1>
-        <form id="search">
+        <form role="search" id="search">
           <input
             aria-label="Search transcripts"
             id="phrase"
+            aria-keyshortcuts="Control+k Meta+k"
             placeholder="Search transcripts"
             required
           />
@@ -46,14 +47,18 @@
           <button class="primary">Search</button
           ><button type="button" id="clear">All recordings</button>
         </form>
+        <small id="keys"
+          >Ctrl + K to search · Arrow keys to seek one second · Space to play or
+          pause from the slider</small
+        >
         <div class="columns">
-          <aside>
+          <aside aria-labelledby="heading">
             <h2 id="heading">Recordings</h2>
             <div id="list"></div>
             <button id="more" hidden>Load more</button>
           </aside>
-          <article>
-            <h2 id="title">Choose a recording</h2>
+          <article aria-labelledby="title">
+            <h2 tabindex="-1" id="title">Choose a recording</h2>
             <div id="transport" hidden>
               <button id="play" class="primary">Play</button
               ><input
@@ -62,9 +67,10 @@
                 min="0"
                 value="0"
                 aria-label="Playback position"
-              /><output id="position" for="seek"></output>
+                aria-describedby="keys"
+              /><span aria-hidden="true" id="position"></span>
             </div>
-            <div id="transcript"></div>
+            <div role="region" aria-label="Transcript" id="transcript"></div>
           </article>
         </div>
       </section>
