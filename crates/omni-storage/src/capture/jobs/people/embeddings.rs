@@ -70,8 +70,10 @@ fn validate(bytes: &[u8]) -> Result<()> {
         return Err("unexpected embedding dimensions".into());
     }
     let energy: f64 = bytes
-        .chunks_exact(4)
-        .map(|v| f64::from(f32::from_le_bytes(v.try_into().unwrap())).powi(2))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| f64::from(f32::from_le_bytes(*v)).powi(2))
         .sum();
     if !energy.is_finite() || (energy - 1.0).abs() > 0.0001 {
         return Err("invalid embedding normalization".into());
