@@ -90,6 +90,18 @@ and runs lifecycle and upload tests against the extracted executable.
 Cargo runs offline after dependency fetch. The hosted VM still has network
 access. These keys and hashes do not authorize production distribution.
 
+All six jobs passed at `c404068`. These digests identify the disposable
+archives tested in that run. No release was published.
+
+| Runner target | Candidate SHA-256 |
+| --- | --- |
+| [linux-arm64](https://github.com/aitelhq/omni/actions/runs/50256862927/job/155005534965) | `9e1a7a6ddff87dc02873a23d0fad1ce6449a616000e1d4efab10b00ddd6e8ebc` |
+| [linux-x86_64](https://github.com/aitelhq/omni/actions/runs/50256862927/job/155005534939) | `498b4c7ff3cd35402fdf141f86f921328ba18c9fdd9a241a23fa198c020ad7d6` |
+| [macos-arm64](https://github.com/aitelhq/omni/actions/runs/50256862927/job/155005534683) | `cb84533abb6c545a14cab1004d43c05655c57b8723b848476c6aad58c6247728` |
+| [macos-x86_64](https://github.com/aitelhq/omni/actions/runs/50256862927/job/155005535398) | `5c52342d086bc9af0bb4825aa2d6dab9b5360d4d5d351f604378944ae677a698` |
+| [windows-arm64](https://github.com/aitelhq/omni/actions/runs/50256862927/job/155005534954) | `4d69f9a5e37cd478cf062a5b3be73ab30c990a8bc0c86e20f5d1e452e91e6ac9` |
+| [windows-x86_64](https://github.com/aitelhq/omni/actions/runs/50256862927/job/155005535047) | `3232b28431cc5cda73a76f6e12421ade6351f71b56dba74979c27d6ac4308579` |
+
 The [container checks](https://github.com/aitelhq/omni/actions/runs/50258504546)
 passed on both AMD64 and ARM64 Linux runners. These jobs exercise recovery
 and worker isolation. They do not publish images.
