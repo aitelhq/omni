@@ -2,6 +2,7 @@
 pub mod jobs;
 #[cfg(feature = "postgres")]
 pub mod managed;
+pub mod recovery;
 use omni_protocol::session::{Offer, Session};
 use ring::{
     digest::{SHA256, digest},

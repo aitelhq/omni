@@ -232,6 +232,14 @@ fn tls_replay_revocation_and_backup() {
     );
     assert!(cmd("stop").status().unwrap().success());
     assert!(cmd("backup").arg(&archive).status().unwrap().success());
+    let policy = root.join("policy");
+    assert!(
+        cmd("recovery-policy")
+            .arg(&policy)
+            .status()
+            .unwrap()
+            .success()
+    );
     let restore = root.join("restored");
     let mut copy = Command::new(
         std::env::var_os("OMNI_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_omni").into()),
@@ -239,6 +247,8 @@ fn tls_replay_revocation_and_backup() {
     copy.arg("--home")
         .arg(&restore)
         .arg("restore")
+        .arg("--policy")
+        .arg(&policy)
         .arg(&archive);
     assert!(
         !copy

@@ -850,3 +850,40 @@ fn postgres_and_sqlite_contract() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn older_backup_replays_deletion_and_failed_upgrades_publish_nothing() -> Result<()> {
+    use crate::capture::{recovery::restore, snapshot};
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut v = fixture(root)?;
+    let key = root.join("key");
+    let backup = root.join("backup");
+    let policy = root.join("policy");
+    let dest = root.join("recovered");
+    snapshot(&root.join("capture.db"), &backup, &key, false)?;
+    let preview = v.preview("demo", "rec")?;
+    v.delete("demo", "rec", &preview.confirmation)?;
+    v.recovery_policy(&policy, &key)?;
+    let broken = root.join("broken");
+    fs::copy(&backup, &broken)?;
+    encrypted(&broken, &key)?.pragma_update(None, "user_version", 999)?;
+    assert!(restore(&broken, &dest, &key, &policy).is_err());
+    assert!(!dest.exists());
+    restore(&backup, &dest, &key, &policy)?;
+    let mut restored = Vault::open(&dest, &key)?;
+    assert!(restored.preview("demo", "rec").is_err());
+    assert_eq!(
+        restored
+            .0
+            .query_row("SELECT count(*) FROM deletions", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
+    assert_eq!(
+        restored
+            .0
+            .query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}

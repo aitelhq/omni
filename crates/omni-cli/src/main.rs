@@ -148,7 +148,13 @@ enum Command {
     /// Snapshot encrypted capture data while stopped
     Backup { archive: PathBuf },
     /// Restore to an empty profile with all grants disabled
-    Restore { archive: PathBuf },
+    Restore {
+        archive: PathBuf,
+        #[arg(long)]
+        policy: PathBuf,
+    },
+    /// Export the latest encrypted deletion and retention decisions
+    RecoveryPolicy { out: PathBuf },
 }
 
 #[tokio::main]
@@ -287,8 +293,11 @@ async fn main() -> Result<()> {
             token_file,
         } => omni_server::pair(&home, &device, &library, quota_bytes, &token_file)?,
         Command::Revoke { device } => omni_server::revoke(&home, &device)?,
-        Command::Backup { archive } => omni_server::snapshot(&home, &archive, false)?,
-        Command::Restore { archive } => omni_server::snapshot(&home, &archive, true)?,
+        Command::Backup { archive } => omni_server::snapshot(&home, &archive, None)?,
+        Command::RecoveryPolicy { out } => omni_server::recovery_policy(&home, &out)?,
+        Command::Restore { archive, policy } => {
+            omni_server::snapshot(&home, &archive, Some(&policy))?
+        }
         Command::Init => {
             omni_server::init(&home)?;
             println!("Initialized {}", home.display())

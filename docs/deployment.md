@@ -74,7 +74,7 @@ Use `omni preview --library demo RECORDING_ID` to see counts, bytes, active jobs
 
 `omni retention --library demo RECORDING_ID --audio-until UNIX_SECONDS` sets an absolute UTC deadline. Use `--text-until` and `--profile-until` independently. Omitted classes keep their settings. No deadlines are set by default. Deadlines in the past purge immediately. Expired classes cannot be reactivated. The TLS server sweeps every minute. Use `omni sweep` while offline. Expiring audio blocks new access, cancels unfinished work and retains separately permitted text. See [participant consent](consent.md) for profile retention, withdrawal and the reset of voice permissions on restore.
 
-Only after reviewing the impact, use `omni delete --library demo RECORDING_ID --confirm DIGEST`. The live database records a deletion marker and removes the source, pending work, derived records and index entries atomically. Late writes fail. This does not recall previously delivered bytes or erase offline backups. Restoring an older snapshot can restore deleted data. Reconcile deletions before opening any restored archive. Automatic deletion replay across backups is tracked in [#47](https://github.com/aitelhq/omni/issues/47).
+Only after reviewing the impact, use `omni delete --library demo RECORDING_ID --confirm DIGEST`. The live database records a deletion marker and removes the source, pending work, derived records and index entries atomically. Late writes fail. This does not recall previously delivered bytes or erase offline backups. Follow the [recovery procedure](recovery.md) and export a fresh deletion policy.
 
 ## Native release candidates
 
