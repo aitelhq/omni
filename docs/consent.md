@@ -61,5 +61,5 @@ cannot supersede a later withdrawal. An active grant cannot be renewed in place.
   independently. Reconcile other deletions before serving restored data.
 
 The optional [embedding command](embeddings.md) requires an explicit source
-and a live grant. No automatic enrollment runs. Recurring speaker matching
-is tracked in [#21](https://github.com/aitelhq/omni/issues/21).
+and a live grant. No automatic enrollment runs. [Recurring voice suggestions](voice-groups.md)
+use eligible profiles in the requested library.

@@ -1,0 +1,68 @@
+{
+  "calibration": {
+    "accepted": 24,
+    "groups": 6,
+    "pairs": {
+      "all": {
+        "different": 252,
+        "false_merges": 0,
+        "false_splits": 16,
+        "same": 24
+      },
+      "between_locales": {
+        "different": 144,
+        "false_merges": 0,
+        "false_splits": 0,
+        "same": 0
+      },
+      "en_US": {
+        "different": 54,
+        "false_merges": 0,
+        "false_splits": 7,
+        "same": 12
+      },
+      "ko_KR": {
+        "different": 54,
+        "false_merges": 0,
+        "false_splits": 9,
+        "same": 12
+      }
+    },
+    "rejected": 0,
+    "unlinked": 11
+  },
+  "held_out": {
+    "accepted": 30,
+    "groups": 6,
+    "pairs": {
+      "all": {
+        "different": 405,
+        "false_merges": 0,
+        "false_splits": 18,
+        "same": 30
+      },
+      "between_locales": {
+        "different": 225,
+        "false_merges": 0,
+        "false_splits": 0,
+        "same": 0
+      },
+      "en_US": {
+        "different": 90,
+        "false_merges": 0,
+        "false_splits": 10,
+        "same": 15
+      },
+      "ko_KR": {
+        "different": 90,
+        "false_merges": 0,
+        "false_splits": 8,
+        "same": 15
+      }
+    },
+    "rejected": 0,
+    "unlinked": 15
+  },
+  "model": "titanet-large/mono-soxr16k-vad2-l2-f32le192.v1@d51abcf31717ef28162f26acb9d44dd4127c3d44c9b8624f699f3425daca8e77",
+  "threshold": 0.92
+}

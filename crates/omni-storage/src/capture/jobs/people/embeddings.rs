@@ -65,7 +65,7 @@ impl EmbeddingRequest {
     }
 }
 
-fn validate(bytes: &[u8]) -> Result<()> {
+pub(super) fn validate(bytes: &[u8]) -> Result<()> {
     if bytes.len() != DIMENSIONS * 4 {
         return Err("unexpected embedding dimensions".into());
     }
