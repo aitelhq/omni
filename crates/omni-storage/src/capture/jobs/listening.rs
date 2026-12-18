@@ -53,11 +53,12 @@ impl Vault {
                 );
             }
         }
+        let names = super::people::review::names(&tx, library, &stream)?;
         tx.commit()?;
         Ok(
             json!({"schema":"listening.v1","library":library,"recording":recording,
             "sample_rate_hz":offer.sample_rate_hz,"channels":offer.channels,
-            "audio_available":audio,"committed":committed,"jobs":jobs}),
+            "voice_names":names,"audio_available":audio,"committed":committed,"jobs":jobs}),
         )
     }
 }

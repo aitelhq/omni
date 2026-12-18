@@ -101,7 +101,7 @@ Think of how a photo library groups familiar faces. Omni applies the same idea t
 
 Within a recording, speaker diarization tracks who spoke when. Across recordings, the system compares voice patterns from clear passages where only one person is speaking. Uncertain matches stay separate until you review them.
 
-Listen to a few sample clips before naming a group. The name carries back to earlier conversations. If one person appears in two groups, merge them. If a clip belongs to someone else, move it without relabeling the whole conversation.
+Run `omni review --library demo` to [review suggested voices locally](docs/voice-review.md). Listen to the permitted clips before confirming a name. The decision applies to the listed spans across earlier recordings. Leave mixed groups unconfirmed. Merging groups and moving individual clips are tracked in [#23](https://github.com/aitelhq/omni/issues/23).
 
 ## Control over recording and retention
 

@@ -48,6 +48,11 @@ enum Command {
         #[arg(long)]
         model: PathBuf,
     },
+    /// Start a private, temporary loopback voice review session
+    Review {
+        #[arg(long)]
+        library: String,
+    },
     /// Suggest anonymous recurring voices from active, compatible profiles
     VoiceGroups {
         #[arg(long)]
@@ -176,6 +181,7 @@ async fn main() -> Result<()> {
             python,
             model,
         } => voice::embed(&home, &manifest, &python, &model)?,
+        Command::Review { library } => omni_server::review::serve(home, library).await?,
         Command::VoiceGroups { library } => {
             println!(
                 "{}",

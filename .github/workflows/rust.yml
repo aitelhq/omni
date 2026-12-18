@@ -21,6 +21,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/voice"
           "$RUNNER_TEMP/voice/bin/python" -m pip install --only-binary=:all: -r deploy/voice/requirements.txt
           "$RUNNER_TEMP/voice/bin/python" -m unittest deploy.voice.test_worker
+      - name: Verify the embedded TypeScript review client
+        run: |
+          npx --yes --package typescript@5.9.3 tsc -p apps/review
+          git diff --exit-code -- apps/review/review.js
       - name: Test offline model selection and rollback
         run: python3 -m unittest deploy.test_packs
       - name: Test recording boundaries and diarization metrics
