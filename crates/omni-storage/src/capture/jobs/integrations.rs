@@ -108,3 +108,9 @@ impl Vault {
         data
     }
 }
+
+impl Reader<'_> {
+    pub fn active_source(&self, recording: &str, job: &str) -> Result<Value> {
+        Ok(self.db.query_row("SELECT first_sample,end_sample,json_extract(content,'$.output.text') FROM active_transcripts WHERE library=? AND recording=? AND id=?",params![self.library,recording,job],|r|Ok(json!({"recording":recording,"job":job,"start":r.get::<_,u64>(0)?,"end":r.get::<_,u64>(1)?,"text":r.get::<_,String>(2)?})))?)
+    }
+}

@@ -241,6 +241,7 @@ pub async fn serve(home: PathBuf) -> Result<()> {
         .route("/api/recordings/{id}/summary", post(summary))
         .route("/api/ask", post(ask))
         .route("/api/retrieve", post(retrieve))
+        .route("/v1/archive/{operation}", post(archive))
         .route("/api/grants", post(issue))
         .route("/api/grants/{id}/revoke", post(revoke))
         .route("/api/search", post(search))
@@ -258,4 +259,61 @@ pub async fn serve(home: PathBuf) -> Result<()> {
         })
         .await?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lookup {
+    recording: String,
+    job: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Export {
+    recording: String,
+    start: u64,
+    end: u64,
+}
+
+async fn archive(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Path(operation): Path<String>,
+    Json(body): Json<Value>,
+) -> Reply<Response> {
+    use omni_storage::capture::jobs::integrations::Scope;
+    let token = bearer(&h)?;
+    run(home, move |v| {
+        let json = |value: Value| Ok(Json(value).into_response());
+        match operation.as_str() {
+            "search" => v.integration(&token, Scope::Search, |r| {
+                json(serde_json::to_value(
+                    r.search(&serde_json::from_value(body)?)?,
+                )?)
+            }),
+            "recordings" => v.integration(&token, Scope::Metadata, |r| {
+                let page: Page = serde_json::from_value(body)?;
+                json(r.page(page.after, page.limit.unwrap_or(25))?)
+            }),
+            "source" => v.integration(&token, Scope::Source, |r| {
+                let p: Lookup = serde_json::from_value(body)?;
+                json(r.active_source(&p.recording, &p.job)?)
+            }),
+            "export" => v.integration(&token, Scope::Export, |r| {
+                let p: Export = serde_json::from_value(body)?;
+                let (rate, channels, pcm) = r.audio(&p.recording, p.start, p.end, false)?;
+                Ok((
+                    [
+                        ("content-type", "application/octet-stream".to_string()),
+                        ("x-rate", rate.to_string()),
+                        ("x-channels", channels.to_string()),
+                    ],
+                    pcm,
+                )
+                    .into_response())
+            }),
+            _ => Err("unknown operation".into()),
+        }
+    })
+    .await
 }
