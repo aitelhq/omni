@@ -169,6 +169,86 @@ fn delete_cancels_pending_work_and_purges_lineage() -> Result<()> {
 }
 
 #[test]
+fn dispatch_requires_an_exact_match_before_issuing_a_lease() -> Result<()> {
+    use serde_json::json;
+    let root = tempfile::tempdir()?;
+    let mut vault = fixture(root.path())?;
+    let earlier = vault.enqueue(&Job { start: 0, ..job() })?;
+    let wanted = vault.enqueue(&job())?;
+    let path = root.path().join("grant");
+    let stream = json!({
+        "version":1,"id":"speech","model":job().model,"operation":"transcribe",
+        "input":"audio/pcm;s16le","output":"transcript.v1","languages":["ko","en"],
+        "hardware":"cpu","modes":["live"]
+    });
+    let mut request = json!({
+        "library":"demo","job_id":wanted,"mode":"live","languages":["ko","en"],
+        "hardware":["cpu"],"adapters":[stream]
+    });
+    for (key, value) in [
+        ("version", json!(2)),
+        ("model", json!("other")),
+        ("operation", json!("diarize")),
+        ("input", json!("video")),
+        ("output", json!("transcript.v2")),
+        ("languages", json!(["en"])),
+        ("hardware", json!("cuda")),
+        ("modes", json!(["backfill"])),
+    ] {
+        let mut invalid = request.clone();
+        invalid["adapters"][0][key] = value;
+        let denied = vault.dispatch(&serde_json::from_value(invalid)?, 120, &path);
+        assert!(
+            denied
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("unsupported capability")
+        );
+        assert!(!path.exists());
+    }
+    request["library"] = json!("other");
+    assert!(
+        vault
+            .dispatch(&serde_json::from_value(request.clone())?, 120, &path)
+            .is_err()
+    );
+    request["library"] = json!("demo");
+    request["adapters"] = json!([stream, stream]);
+    assert!(
+        vault
+            .dispatch(&serde_json::from_value(request.clone())?, 120, &path)
+            .is_err()
+    );
+    assert_eq!(
+        vault
+            .0
+            .query_row("SELECT sum(attempts) FROM jobs", [], |r| r.get::<_, u64>(0))?,
+        0
+    );
+    request["adapters"][0]["id"] = json!("offline");
+    request["adapters"][0]["modes"] = json!(["backfill"]);
+    let choice = vault.dispatch(&serde_json::from_value(request.clone())?, 120, &path)?;
+    assert_eq!(choice.adapter, "speech");
+    let grant: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert_eq!(grant["id"], wanted);
+    assert_eq!(grant["dispatch"], serde_json::to_value(&choice)?);
+    assert_eq!(
+        vault.input(&wanted, grant["token"].as_str().unwrap())?,
+        [3, 4, 5, 6]
+    );
+    request["job_id"] = json!(earlier);
+    request["mode"] = json!("backfill");
+    let backfill = vault.dispatch(
+        &serde_json::from_value(request)?,
+        120,
+        &root.path().join("backfill"),
+    )?;
+    assert_eq!(backfill.adapter, "offline");
+    Ok(())
+}
+
+#[test]
 fn expire_independent_classes_without_resurrection() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let mut v = fixture(tmp.path())?;

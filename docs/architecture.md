@@ -170,7 +170,7 @@ SQLite migrations run in an immediate transaction using `user_version`. Newer sc
 
 ## Replaceable processing
 
-The current CLI assigns one leased range at a time. A checksum worker verifies the full path without a model. Capability negotiation and the following model adapters are design targets.
+The CLI assigns one leased range at a time. The [worker protocol](workers.md) matches live and backfill requests to a compatible adapter before granting access. A checksum worker verifies the full path without a model. Speech adapters remain development targets.
 
 Each adapter declares its input types, output schema version, supported languages, streaming capability, hardware requirements and model revision. The server selects a compatible adapter by configuration. An offline adapter can backfill recordings. It cannot satisfy a live transcription request.
 

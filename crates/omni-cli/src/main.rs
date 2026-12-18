@@ -18,6 +18,14 @@ struct Cli {
 enum Command {
     /// Queue a JSON source-range request and print its job ID
     Enqueue { manifest: PathBuf },
+    /// Match an exact queued job to a local adapter manifest before leasing
+    Dispatch {
+        manifest: PathBuf,
+        #[arg(long, default_value_t = 300)]
+        ttl: u32,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Dispatch the oldest queued or expired job to a new private file
     Lease {
         #[arg(long)]
@@ -99,6 +107,20 @@ async fn main() -> Result<()> {
         Command::Enqueue { manifest } => {
             let job = serde_json::from_reader(std::fs::File::open(manifest)?)?;
             println!("{}", omni_server::vault(&home)?.enqueue(&job)?);
+        }
+        Command::Dispatch { manifest, ttl, out } => {
+            use std::io::Read;
+            let mut data = Vec::new();
+            std::fs::File::open(manifest)?
+                .take(65537)
+                .read_to_end(&mut data)?;
+            if data.len() > 65536 {
+                return Err("capability manifest exceeds 64 KiB".into());
+            }
+            let request =
+                serde_json::from_slice(&data).map_err(|_| "invalid capability manifest")?;
+            let selected = omni_server::dispatch_selected(&home, &request, ttl, &out)?;
+            println!("{}", serde_json::to_string(&selected)?);
         }
         Command::Lease {
             library,

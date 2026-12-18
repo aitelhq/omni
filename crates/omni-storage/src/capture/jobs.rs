@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use zeroize::Zeroizing;
+pub mod dispatch;
 mod retention;
 pub use retention::{Impact, Retention};
 
@@ -231,6 +232,30 @@ impl Vault {
         ttl: u32,
         out: &Path,
     ) -> Result<String> {
+        Ok(self
+            .lease_matching(library, Some(operation), None, ttl, out)?
+            .0)
+    }
+
+    pub fn dispatch(
+        &mut self,
+        request: &dispatch::Request,
+        ttl: u32,
+        out: &Path,
+    ) -> Result<dispatch::Selection> {
+        let (_, selection) =
+            self.lease_matching(&request.library, None, Some(request), ttl, out)?;
+        selection.ok_or_else(|| "missing dispatch selection".into())
+    }
+
+    fn lease_matching(
+        &mut self,
+        library: &str,
+        operation: Option<Operation>,
+        request: Option<&dispatch::Request>,
+        ttl: u32,
+        out: &Path,
+    ) -> Result<(String, Option<dispatch::Selection>)> {
         if !(1..=3600).contains(&ttl) {
             return Err("invalid lease duration".into());
         }
@@ -240,15 +265,16 @@ impl Vault {
         let id: String = tx.query_row(
             "SELECT j.id FROM jobs j JOIN sessions s ON j.stream=s.id
             JOIN devices d ON d.id=s.device JOIN lifetimes l ON l.stream=s.id
-            WHERE d.library=? AND j.operation=? AND (j.state='queued' OR (j.state='leased' AND j.expires<=unixepoch()))
+            WHERE d.library=?1 AND (?2 IS NULL OR j.operation=?2) AND (?3 IS NULL OR j.id=?3) AND (j.state='queued' OR (j.state='leased' AND j.expires<=unixepoch()))
             AND l.audio_removed=0 AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
             AND (j.operation='checksum' OR l.text_until IS NULL OR l.text_until>unixepoch())
             ORDER BY j.rowid LIMIT 1",
-            params![library,operation.name()],
+            params![library,operation.map(Operation::name),request.map(|r|r.job_id.as_str())],
             |r|r.get(0))
             .optional()?.ok_or("no eligible work")?;
         let (job, stream) = metadata(&tx, &id)?;
         let f = format(&tx, &stream)?;
+        let selection = request.map(|r| r.select(&job, &f)).transpose()?;
         let token = random()?;
         let expires: i64 = tx.query_row(
             "UPDATE jobs SET state='leased',lease_hash=?,expires=unixepoch()+?,attempts=attempts+1
@@ -256,13 +282,16 @@ impl Vault {
             params![fingerprint(&token).0, ttl, id],
             |r| r.get(0),
         )?;
-        let grant = Zeroizing::new(serde_json::to_string(
-            &serde_json::json!({"id":id,"job":job,
-            "token":token.as_str(),"expires":expires,"sample_rate_hz":f.sample_rate_hz,"channels":f.channels,"encoding":f.encoding}),
-        )?);
-        write_secret(out, &grant)?;
+        let mut grant = serde_json::json!({"id":id,"job":job,
+            "expires":expires,"sample_rate_hz":f.sample_rate_hz,"channels":f.channels,"encoding":f.encoding});
+        if let Some(selected) = &selection {
+            grant["dispatch"] = serde_json::to_value(selected)?;
+        }
+        grant["token"] = token.as_str().into();
+        let encoded = Zeroizing::new(serde_json::to_string(&grant)?);
+        write_secret(out, &encoded)?;
         tx.commit()?;
-        Ok(id)
+        Ok((id, selection))
     }
 
     pub fn input(&mut self, id: &str, token: &str) -> Result<Vec<u8>> {
