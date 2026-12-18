@@ -25,6 +25,8 @@ jobs:
         run: |
           npx --yes --package typescript@5.9.3 tsc -p apps/review
           git diff --exit-code -- apps/review/review.js
+          npx --yes --package typescript@5.9.3 tsc -p apps/timeline
+          git diff --exit-code -- apps/timeline/timeline.js
       - name: Test offline model selection and rollback
         run: python3 -m unittest deploy.test_packs
       - name: Test recording boundaries and diarization metrics
