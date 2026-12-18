@@ -17,11 +17,17 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build and test with an ephemeral key
-        shell: bash
+        # Use the runner default so Windows finds native Perl before Git Bash Perl.
         run: |
           rustup toolchain install stable --profile minimal
           cargo fetch --locked
           openssl genpkey -algorithm Ed25519 -out rehearsal.pem
           openssl pkey -in rehearsal.pem -pubout -out public.pem
           python deploy/bundle.py candidate --private rehearsal.pem --public public.pem
-          cat candidate/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Record verified checksums
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
+              report.write(Path("candidate/SHA256SUMS").read_text())
