@@ -26,7 +26,7 @@ sequence numbers and its frame count matched the sum of its chunks.
 
 | Input | Native to wire | Frames before / after pause | Acknowledged packets | PCM bytes checked after archive |
 | --- | --- | --- | ---: | ---: |
-| Built-in | 48 kHz mono Float32 to PCM16 | 117,248 / 117,760 | 229 + 230 | 469,504 |
+| Built-in | 48 kHz mono Float32 to PCM16 | 117,248 / 117,760 | 229 + 230 | 470,016 |
 | Bluetooth | 24 kHz mono Float32 to PCM16 | 47,040 / 59,040 | 98 + 123 | 212,160 |
 
 Both clients exited with zero pending bytes and zero reported lost
@@ -68,5 +68,39 @@ selected the tab automatically. Closing the source and separately pressing
 Stop and discard each prevented an upload. The selected crop contained
 40,000 green pixels within tolerance and no red or blue contamination.
 A separate explicitly saved 64 × 64 blue photo also matched on readback.
-The test used no personal windows. It does not exercise macOS permission
-revocation or native window isolation across physical displays.
+With the source tab left open, pressing Chrome's own **Stop sharing**
+control produced the interruption state, cleared the live stream, disabled
+saving and generated zero upload requests. The first attempts timed out
+because the test launcher hid the sharing bar. The manual drill now
+enables it. This measures browser withdrawal, not a change to macOS
+privacy settings.
+
+In a separate run, Chromium selected an AppKit window and reported
+`displaySurface=window`. A blue window overlapped the selected area and
+each of the other two displays had a blue decoy. The saved crop again
+contained 40,000 green pixels within tolerance. No personal windows or
+entire displays were selected.
+
+## Package and container checks for issue 45
+
+The [native rehearsal](https://github.com/aitelhq/omni/actions/runs/50256862927)
+uses a fresh Ed25519 key on each runner. It signs the manifest, verifies
+the digest, rejects an altered archive, restores and extracts the candidate
+and runs lifecycle and upload tests against the extracted executable.
+Cargo runs offline after dependency fetch. The hosted VM still has network
+access. These keys and hashes do not authorize production distribution.
+
+The [container checks](https://github.com/aitelhq/omni/actions/runs/50258504546)
+passed on both AMD64 and ARM64 Linux runners. These jobs exercise recovery
+and worker isolation. They do not publish images.
+
+## Paced storage trial for issue 48
+
+The [synthetic day](../crates/omni-storage/tests/reliability.rs) started at
+08:19:33 UTC on 18 December. The result is pending. The test schedules
+one 30-second 8 kHz mono PCM packet every 30 seconds. Every hour it delays
+delivery, tests a full spool, reopens the vault and queue and retries a
+commit after a simulated lost acknowledgement. It runs on AC power on the
+same Mac. It does not use a microphone, socket or worker. Reported commit
+latency excludes network time. This trial cannot measure battery endurance
+or certify continuous capture on any device.

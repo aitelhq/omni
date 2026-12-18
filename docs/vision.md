@@ -51,8 +51,25 @@ uses Stop and discard. Neither may upload an image. It checks the live
 red and green source, selects only green, then explicitly attaches a
 separate blue fixture as a photo. It reads both saved images back through
 the authenticated timeline and checks every pixel. Closing a tab exercises
-the browser's end-of-track behavior. System permission changes and
-native window selection across multiple displays require separate trials.
+the browser's end-of-track behavior.
+
+On macOS, repeat with an AppKit source and overlapping blue windows on
+every attached display. This still captures only the named test window.
+The operating system may require screen capture permission.
+
+```sh
+fixture=$(mktemp -d)
+swiftc scripts/window-fixture.swift -o "$fixture/show"
+OMNI_TEST_WINDOW="$fixture/show" python -B -m deploy.test_tab_capture
+rm "$fixture/show"
+rmdir "$fixture"
+```
+
+Set `OMNI_MANUAL_REVOKE=1` for an additional trial. When prompted, use
+the browser's **Stop sharing** control within two minutes and leave the
+source open. The drill checks for an interruption, a detached stream,
+disabled saving and zero uploads. If the browser hides its sharing
+controls, the check times out. A timeout does not establish revocation.
 
 ## Offline OCR
 

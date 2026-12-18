@@ -1,4 +1,4 @@
-"""Opt-in headed Chromium check. Select only a uniquely named synthetic tab."""
+"""Opt-in headed Chromium check. Select only a uniquely named synthetic tab or window."""
 
 from contextlib import contextmanager
 import os
@@ -33,7 +33,27 @@ def listener(root, *args):
                 raise
 
 
-def run(browser, root, name):
+class NativeWindow:
+    def __init__(self, executable, name):
+        self.proc = subprocess.Popen([executable, name], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, text=True)
+        message = self.proc.stdout.readline().split()
+        if len(message) != 2 or message[0] != "ready":
+            self.close()
+            raise RuntimeError("Test window did not start")
+        print("Excluded blue windows on", message[1], "displays")
+
+    def close(self):
+        self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+            raise
+
+
+def run(browser, root, name, native):
     # Use an independent browser window with a color absent from the source.
     excluded = browser.new_page()
     excluded.set_content('<title>Excluded</title><body style="background:blue">')
@@ -43,16 +63,23 @@ def run(browser, root, name):
     review.on("request", lambda req: uploads.append(req.url) if "/api/image/" in req.url else None)
 
     def share():
-        source = context.new_page()
-        source.set_content(f'<title>{name}</title><body style="background:red;margin:0">'
-                           '<div style="width:420px;height:500px;background:lime"></div>')
-        review.bring_to_front()
-        review.locator("#window").click()
-        expect(review.locator("#freeze")).to_be_visible(timeout=15000)
-        expect(review.locator("#captureStatus")).to_contain_text("Sharing active")
-        assert review.locator("#live").evaluate(
-            "v => v.srcObject.getVideoTracks()[0].getSettings().displaySurface"
-        ) == "browser"
+        if native:
+            source = NativeWindow(native, name)
+        else:
+            source = context.new_page()
+            source.set_content(f'<title>{name}</title><body style="background:red;margin:0">'
+                               '<div style="width:420px;height:500px;background:lime"></div>')
+        try:
+            review.bring_to_front()
+            review.locator("#window").click()
+            expect(review.locator("#freeze")).to_be_visible(timeout=15000)
+            expect(review.locator("#captureStatus")).to_contain_text("Sharing active")
+            assert review.locator("#live").evaluate(
+                "v => v.srcObject.getVideoTracks()[0].getSettings().displaySurface"
+            ) == ("window" if native else "browser")
+        except BaseException:
+            source.close()
+            raise
         return source
 
     with listener(root, "review", "--library", "demo", "--manage") as url:
@@ -61,6 +88,18 @@ def run(browser, root, name):
         review.locator("#capture>summary").click()
         review.locator("#imageRecording").wait_for()
         save = review.locator("#saveImage")
+        if os.environ.get("OMNI_MANUAL_REVOKE") == "1":
+            source = share()
+            try:
+                print("Use Stop sharing in the browser now. Keep the source open.", flush=True)
+                expect(review.locator("#captureStatus")).to_contain_text(
+                    "Permission interrupted", timeout=120000)
+                expect(save).to_be_disabled()
+                assert review.locator("#live").evaluate("v => v.srcObject === null")
+                assert not uploads
+                print("Browser revocation passed", flush=True)
+            finally:
+                source.close()
         share().close()
         expect(review.locator("#captureStatus")).to_contain_text("Permission interrupted")
         expect(save).to_be_disabled()
@@ -83,7 +122,7 @@ def run(browser, root, name):
             return g.getImageData(10,10,1,1).data[1] > 190 &&
                    g.getImageData(93,10,1,1).data[0] > 190;
         }""")
-        for field, value in (("left", 40), ("top", 40), ("width", 250),
+        for field, value in (("left", 85), ("top", 150), ("width", 250),
                              ("height", 160), ("offset", 100)):
             review.locator("#" + field).fill(str(value))
         review.locator("#freeze").click()
@@ -109,7 +148,7 @@ def run(browser, root, name):
         page.goto(url)
         page.locator("#account").fill("alex")
         page.locator("#secret").fill((root / "reader").read_text().strip())
-        page.locator("#secret").press("Enter")
+        page.locator("#login button").click()
         page.locator("#list button").click()
         page.wait_for_function("""() => {
           const images = Array.from(document.querySelectorAll('#images img'));
@@ -142,10 +181,14 @@ if __name__ == "__main__":
         with recording(root, [bytes(32000)], 16000, 1) as (cli, *_):
             cli("add-reader", "alex", "--library", "demo", "--out", root / "reader")
         title = "Omni-check-" + uuid.uuid4().hex
+        native = os.environ.get("OMNI_TEST_WINDOW")
+        selector = ("--auto-select-desktop-capture-source=" if native
+                    else "--auto-select-tab-capture-source-by-title=")
         chromium = driver.chromium.launch(
             headless=False, executable_path=os.environ.get("OMNI_TEST_CHROMIUM"),
-            args=["--mute-audio", "--auto-select-tab-capture-source-by-title=" + title])
+            ignore_default_args=["--disable-infobars"] if os.environ.get("OMNI_MANUAL_REVOKE") == "1" else [],
+            args=["--mute-audio", selector + title])
         try:
-            run(chromium, root, title)
+            run(chromium, root, title, native)
         finally:
             chromium.close()
