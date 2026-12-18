@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 from .__main__ import CAPS, DIGEST, crop, validate, run
 from .metrics import score
+from deploy.packs import CATALOG
 
 
 class Diarization(unittest.TestCase):
@@ -44,6 +45,9 @@ class Diarization(unittest.TestCase):
         a = grant("a", 0, 4)
         b = grant("a", 4, 6)
         self.assertEqual(validate([a, b]), ("demo", "a", 16000, 1, "live"))
+        earlier = CATALOG["diarization-initial"]
+        with self.assertRaises(RuntimeError):
+            validate([a, b], pack=earlier)
         with patch("deploy.diarization.__main__.request") as network:
             for bad in (
                 [],

@@ -48,7 +48,7 @@ def exercise(root, pcm):
                 "--bridge",
                 os.environ["BRIDGE"],
                 "--model",
-                os.environ["ASR_MODEL"],
+                os.getenv("ASR_MODEL"),
             ]
         else:
             args = [
@@ -56,8 +56,10 @@ def exercise(root, pcm):
                 "--library",
                 os.environ["LIB"],
                 "--model",
-                os.environ["MODEL"],
+                os.getenv("MODEL"),
             ]
+        if os.getenv("OMNI_PACKS"):
+            args[-2:] = ["--packs", os.environ["OMNI_PACKS"]]
         if generation:
             args.extend(["--generation", generation])
         proc = subprocess.Popen(

@@ -2,6 +2,8 @@
 
 Run the optional [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/52a432672732425e4c19765b9fec9b5810e6f4ba) Q8_0 worker on Apple Silicon. The weights use OpenMDW 1.1. The standalone Sortformer stream consumes PCM directly. No speech recognizer, transcript, enrollment or voice lookup is involved.
 
+For offline installation and revision changes, see [model packs](model-packs.md).
+
 ## Scope and privacy
 
 One process handles **one recording** from sample zero. Pass all its contiguous grants in order as newline-separated JSON on standard input, then close input. Each grant authorizes at most 4 MiB of committed PCM. For long recordings use multiple ranges. A single resampler and a single model stream preserve speaker slots across boundaries. Split recordings at unrecoverable gaps. Reject a missing prefix, gap, duplicate range, format change or second recording before fetching audio.

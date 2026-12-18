@@ -4,6 +4,8 @@ The optional Apple Silicon worker uses [Nemotron 3.5 ASR Streaming 0.6B](https:/
 
 A single invocation reads one scoped grant, downloads a complete committed range of at most 4 MiB over HTTPS and feeds the decoder in 100 ms blocks. Live mode emits intermediate JSON lines during inference. Backfill emits only the final line. Model initialization and the input download happen on each invocation. This version does not keep a connection open for future microphone frames.
 
+For offline installation and revision changes, see [model packs](model-packs.md).
+
 ## Build on the worker
 
 Run from a trusted checkout with Python 3.12 in a virtual environment. Use CMake 3.26+, Clang, Ninja, SentencePiece development files and the Hugging Face CLI. Choose private absolute paths outside the checkout. Review the upstream code and license before installation.
