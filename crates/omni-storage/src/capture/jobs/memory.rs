@@ -154,3 +154,116 @@ impl super::Vault {
  })
     }
 }
+
+#[derive(Serialize)]
+pub struct Answer {
+    pub excerpts: Vec<Citation>,
+    pub abstained: bool,
+    pub compare_sources: bool,
+}
+/// Extractive answers only. A nearest neighbour exists even for an unrelated query.
+pub fn answer(query: &str, hits: Vec<Hit>) -> Answer {
+    let mut terms = words(query);
+    terms.retain(|t| {
+        !matches!(
+            t.as_str(),
+            "what"
+                | "where"
+                | "when"
+                | "why"
+                | "the"
+                | "is"
+                | "are"
+                | "does"
+                | "was"
+                | "did"
+                | "do"
+                | "and"
+                | "to"
+                | "at"
+                | "of"
+                | "for"
+                | "on"
+                | "in"
+                | "how"
+                | "my"
+                | "it"
+                | "who"
+                | "언제"
+                | "어디"
+                | "무엇"
+                | "알려줘"
+                | "언제인가요"
+                | "어디인가요"
+                | "오늘"
+                | "내일"
+        )
+    });
+    let mut seen = HashSet::new();
+    let mut excerpts = vec![];
+    for hit in hits {
+        if terms.is_empty() || hit.score < 0.78 {
+            continue;
+        }
+        for sentence in hit.source.text.split_inclusive(['.', '!', '?', '。', '\n']) {
+            let text = sentence.trim();
+            let tokens = words(text);
+            if text.ends_with('?')
+                || tokens.len() <= terms.len()
+                || !terms.iter().all(|t| {
+                    tokens.iter().any(|w| {
+                        w == t
+                            || (t.chars().any(|c| ('가'..='힣').contains(&c))
+                                && (w.starts_with(t) || t.starts_with(w)))
+                    })
+                })
+                || !seen.insert(text.to_lowercase())
+            {
+                continue;
+            }
+            excerpts.push(Citation {
+                text: text.to_owned(),
+                ..hit.source.clone()
+            });
+            if excerpts.len() == 5 {
+                break;
+            }
+        }
+        if excerpts.len() == 5 {
+            break;
+        }
+    }
+    Answer {
+        abstained: excerpts.is_empty(),
+        compare_sources: excerpts.len() > 1,
+        excerpts,
+    }
+}
+
+#[test]
+fn show_conflicting_sources_and_decline_unsupported_answers() {
+    let hit = |text: &str| Hit {
+        model: E5,
+        score: 0.96,
+        source: Citation {
+            recording: "r".into(),
+            job: "j".into(),
+            start: 1,
+            end: 2,
+            text: text.into(),
+        },
+    };
+    let a = answer(
+        "When is the meeting?",
+        vec![hit("Meeting on Tuesday."), hit("Meeting on Wednesday.")],
+    );
+    assert!(a.compare_sources && a.excerpts.len() == 2);
+    assert!(answer("What is the weather?", vec![hit("Meeting on Tuesday.")]).abstained);
+    assert!(
+        answer("회의 언제", vec![hit("회의는 금요일입니다.")])
+            .excerpts
+            .len()
+            == 1
+    );
+    assert!(answer("meeting", vec![]).abstained);
+}

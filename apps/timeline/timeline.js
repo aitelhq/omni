@@ -40,6 +40,8 @@ function exit() {
     view++;
     clearRecording();
     list.replaceChildren();
+    resetEvidence();
+    input("query").value = "";
     watched = [];
     token = "";
     el("login").hidden = false;
@@ -235,6 +237,7 @@ async function validateVisible() {
                 return;
             }
         }
+        await validateSources();
         if (current && view === id)
             await openItem(current, true);
     }
@@ -365,4 +368,86 @@ document.addEventListener("keydown", (event) => {
         position(Math.min(+seek.max, Math.max(0, +seek.value + direction * current.sample_rate_hz)));
     }
 });
+let sources = [], memoryRequest = 0;
+function resetEvidence() {
+    memoryRequest++;
+    sources = [];
+    el("answer").textContent = "";
+    el("evidence").replaceChildren();
+}
+async function validateSources() {
+    const serial = memoryRequest;
+    for (const id of new Set(sources.map((s) => s.recording))) {
+        try {
+            const snap = await (await api("recordings/" + encodeURIComponent(id))).json();
+            if (serial !== memoryRequest)
+                return;
+            for (const c of sources.filter((s) => s.recording === id)) {
+                const active = snap.jobs
+                    .filter((j) => j.operation === "transcribe" &&
+                    j.result &&
+                    j.start === c.start &&
+                    j.end === c.end)
+                    .at(-1);
+                if (active?.id !== c.job)
+                    throw Error();
+            }
+        }
+        catch {
+            if (serial === memoryRequest)
+                resetEvidence();
+            return;
+        }
+    }
+}
+async function memory(summary) {
+    resetEvidence();
+    const serial = memoryRequest;
+    if (summary && !current) {
+        el("answer").textContent = "Choose a recording first.";
+        return;
+    }
+    el("answer").textContent = "Checking sources…";
+    try {
+        const data = await (await api(summary
+            ? "recordings/" + encodeURIComponent(current.recording) + "/summary"
+            : "ask", summary ? {} : { query: input("query").value })).json();
+        if (serial !== memoryRequest)
+            return;
+        sources = data.excerpts ?? data.claims;
+        el("answer").textContent = !sources.length
+            ? "Insufficient evidence in the available recordings."
+            : data.compare_sources
+                ? "Compare these accounts. They may disagree."
+                : summary
+                    ? "Summary · source excerpts"
+                    : "Answer · source excerpt";
+        for (const item of sources) {
+            const b = row("Open source · " +
+                item.recording.slice(0, 12) +
+                " · frames " +
+                item.start +
+                "–" +
+                item.end, item.text);
+            b.onclick = async () => {
+                await validateSources();
+                if (sources.includes(item)) {
+                    await openItem(item);
+                    el("title").scrollIntoView({ block: "center" });
+                }
+            };
+            el("evidence").append(b);
+        }
+    }
+    catch {
+        if (serial === memoryRequest)
+            el("answer").textContent =
+                "Memory unavailable. Check the session and local model pack.";
+    }
+}
+el("question").onsubmit = (e) => {
+    e.preventDefault();
+    void memory(false);
+};
+btn("summary").onclick = () => void memory(true);
 export {};
