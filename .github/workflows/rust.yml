@@ -16,6 +16,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Test listening recovery and late speaker corrections
         run: python3 -m unittest deploy.test_reconcile
+      - name: Test offline model selection and rollback
+        run: python3 -m unittest deploy.test_packs
       - name: Test recording boundaries and diarization metrics
         run: python3 -m unittest deploy.diarization.test_turns
       - name: Test transcript revisions and sample alignment

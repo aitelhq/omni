@@ -7,11 +7,12 @@ from pathlib import Path
 import ssl
 import sys
 
+from deploy.packs import DIAR, active
 from deploy.worker import request, require
 from .native import stream
 
-SHA = "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1"
-MODEL = "Nemotron-3-Diarization.q8_0@52a432672732425e4c19765b9fec9b5810e6f4ba"
+SHA = DIAR.sha256
+MODEL = DIAR.model
 DIGEST = hashlib.sha256(
     b"speaker.v1/v3-streaming/mono-soxr-hq/16000/160ms/library-defaults"
 ).hexdigest()
@@ -38,7 +39,7 @@ def pass_digest(base, generation):
     return hashlib.sha256(f"{base}/replay/{generation}".encode()).hexdigest()
 
 
-def validate(grants, generation=None):
+def validate(grants, generation=None, pack=DIAR):
     require(bool(grants))
     cursor = 0
     identity = None
@@ -48,7 +49,7 @@ def validate(grants, generation=None):
         rate, channels = grant["sample_rate_hz"], grant["channels"]
         require(
             job["operation"] == "diarize"
-            and job["model"] == MODEL
+            and job["model"] == pack.model
             and job["config_digest"]
             in (pass_digest(DIGEST, generation), pass_digest(RESPONSIVE, generation))
             and job["config_digest"] == grants[0]["job"]["config_digest"]
@@ -121,11 +122,11 @@ def blocks(grants, fetch, rate, channels):
         yield tail
 
 
-def run(args, grants):
+def run(args, grants, pack=DIAR):
     generation = getattr(args, "generation", None)
-    library, recording, rate, channels, mode = validate(grants, generation)
+    library, recording, rate, channels, mode = validate(grants, generation, pack)
     with args.model.open("rb") as f:
-        require(hashlib.file_digest(f, "sha256").hexdigest() == SHA)
+        require(hashlib.file_digest(f, "sha256").hexdigest() == pack.sha256)
     context = ssl.create_default_context(cafile=args.ca)
     total = grants[-1]["job"]["end"]
     source = dict(library=library, recording=recording)
@@ -189,12 +190,17 @@ def main():
     parser.add_argument(
         "--library", type=Path, help="Trusted local NeMo-Speech.cpp shared library"
     )
-    parser.add_argument("--model", type=Path)
+    weights = parser.add_mutually_exclusive_group()
+    weights.add_argument("--model", type=Path)
+    weights.add_argument("--packs", type=Path)
     parser.add_argument("--host", default="127.0.0.1:8787")
     parser.add_argument("--ca")
     args = parser.parse_args()
+    pack = DIAR
+    if args.packs:
+        pack, args.model = active(args.packs, "diarization")
     if args.describe:
-        print(json.dumps(CAPS))
+        print(json.dumps(dict(CAPS, model=pack.model)))
     elif args.digest:
         print(
             pass_digest(
@@ -203,7 +209,7 @@ def main():
         )
     else:
         require(args.ca and args.model and args.library)
-        run(args, [json.loads(line) for line in sys.stdin if line.strip()])
+        run(args, [json.loads(line) for line in sys.stdin if line.strip()], pack)
 
 
 if __name__ == "__main__":

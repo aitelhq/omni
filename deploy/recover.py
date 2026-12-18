@@ -8,15 +8,18 @@ import tempfile
 
 from .asr.__main__ import CAPS as ASR, configuration
 from .diarization.__main__ import CAPS as DIAR, DIGEST, pass_digest
+from .packs import compatible
 from .reconcile import uncovered
 
 
-def plan(snapshot, languages=None):
+def plan(snapshot, languages=None, pack=None):
     """Return enqueue manifests or existing jobs to redispatch after lease expiry."""
     if not snapshot["audio_available"]:
         return []
     op = "transcribe" if languages else "diarize"
     model = (ASR if languages else DIAR)["model"]
+    if pack:
+        model = compatible("asr" if languages else "diarization", pack).model
     jobs = [j for j in snapshot["jobs"] if j["operation"] == op]
     done = [j for j in jobs if j["result"]]
     remaining = list(
@@ -96,6 +99,7 @@ def main():
     parser.add_argument("--library", required=True)
     parser.add_argument("recording")
     parser.add_argument("--enqueue", action="store_true")
+    parser.add_argument("--pack", help="Active catalog key on the target worker")
     selector = parser.add_mutually_exclusive_group(required=True)
     selector.add_argument("--asr", nargs="+", choices=["ko", "en"])
     selector.add_argument("--speakers", action="store_true")
@@ -105,7 +109,7 @@ def main():
         return subprocess.check_output([args.omni, *cmd], text=True).strip()
 
     snapshot = json.loads(cli("listening", "--library", args.library, args.recording))
-    items = plan(snapshot, args.asr)
+    items = plan(snapshot, args.asr, args.pack)
     if args.enqueue:
         enqueue(items, cli)
     print(json.dumps(items))
