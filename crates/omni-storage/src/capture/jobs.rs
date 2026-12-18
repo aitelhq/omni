@@ -4,7 +4,15 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use zeroize::Zeroizing;
+pub mod dispatch;
+pub mod integrations;
+mod listening;
+pub mod memory;
+pub mod people;
 mod retention;
+pub mod search;
+pub mod timeline;
+pub mod vision;
 pub use retention::{Impact, Retention};
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -40,11 +48,63 @@ pub struct Job {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Word {
+    pub start: u64,
+    pub end: u64,
+    pub text: String,
+}
+
+/// Speaker slots have meaning only in the parent recording.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Turn {
+    pub start: u64,
+    pub end: u64,
+    pub speaker: u8,
+}
+
+fn valid_turns(j: &Job, turns: &[Turn]) -> bool {
+    let mut ends = [j.start; 8];
+    let mut previous = j.start;
+    for turn in turns {
+        if !(1..=8).contains(&turn.speaker)
+            || turn.start < previous
+            || turn.end <= turn.start
+            || turn.end > j.end
+        {
+            return false;
+        }
+        let last = &mut ends[usize::from(turn.speaker - 1)];
+        if turn.start < *last {
+            return false;
+        }
+        *last = turn.end;
+        previous = turn.start;
+    }
+    true
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Output {
-    Transcript { text: String },
-    Speaker { label: String },
-    Checksum { sha256: String },
+    Transcript {
+        text: String,
+    },
+    Timed {
+        text: String,
+        words: Vec<Word>,
+        revision: u32,
+    },
+    Turns {
+        turns: Vec<Turn>,
+    },
+    Speaker {
+        label: String,
+    },
+    Checksum {
+        sha256: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,6 +134,30 @@ fn validate(j: &Job, r: &Submission) -> Result<()> {
     }
     match (&r.output, j.operation) {
         (Output::Transcript { text }, Operation::Transcribe) if !text.trim().is_empty() => Ok(()),
+        (
+            Output::Timed {
+                text,
+                words,
+                revision,
+            },
+            Operation::Transcribe,
+        ) if *revision > 0
+            && r.start == j.start
+            && r.end == j.end
+            && (text.is_empty() || !text.trim().is_empty())
+            && (!text.is_empty() || words.is_empty())
+            && words.iter().all(|w| {
+                w.start >= r.start && w.start < w.end && w.end <= r.end && !w.text.trim().is_empty()
+            })
+            && words.windows(2).all(|pair| pair[0].start <= pair[1].start) =>
+        {
+            Ok(())
+        }
+        (Output::Turns { turns }, Operation::Diarize)
+            if r.start == j.start && r.end == j.end && valid_turns(j, turns) =>
+        {
+            Ok(())
+        }
         (Output::Speaker { label }, Operation::Diarize)
             if !label.trim().is_empty() && label.len() <= 128 =>
         {
@@ -234,6 +318,30 @@ impl Vault {
         ttl: u32,
         out: &Path,
     ) -> Result<String> {
+        Ok(self
+            .lease_matching(library, Some(operation), None, ttl, out)?
+            .0)
+    }
+
+    pub fn dispatch(
+        &mut self,
+        request: &dispatch::Request,
+        ttl: u32,
+        out: &Path,
+    ) -> Result<dispatch::Selection> {
+        let (_, selection) =
+            self.lease_matching(&request.library, None, Some(request), ttl, out)?;
+        selection.ok_or_else(|| "missing dispatch selection".into())
+    }
+
+    fn lease_matching(
+        &mut self,
+        library: &str,
+        operation: Option<Operation>,
+        request: Option<&dispatch::Request>,
+        ttl: u32,
+        out: &Path,
+    ) -> Result<(String, Option<dispatch::Selection>)> {
         if !(1..=3600).contains(&ttl) {
             return Err("invalid lease duration".into());
         }
@@ -243,29 +351,33 @@ impl Vault {
         let id: String = tx.query_row(
             "SELECT j.id FROM jobs j JOIN sessions s ON j.stream=s.id
             JOIN devices d ON d.id=s.device JOIN lifetimes l ON l.stream=s.id
-            WHERE d.library=? AND j.operation=? AND (j.state='queued' OR (j.state='leased' AND j.expires<=unixepoch()))
+            WHERE d.library=?1 AND (?2 IS NULL OR j.operation=?2) AND (?3 IS NULL OR j.id=?3) AND (j.state='queued' OR (j.state='leased' AND j.expires<=unixepoch()))
             AND l.audio_removed=0 AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
             AND (j.operation='checksum' OR l.text_until IS NULL OR l.text_until>unixepoch())
             ORDER BY j.rowid LIMIT 1",
-            params![library,operation.name()],
+            params![library,operation.map(Operation::name),request.map(|r|r.job_id.as_str())],
             |r|r.get(0))
             .optional()?.ok_or("no eligible work")?;
         let (job, stream) = metadata(&tx, &id)?;
         let f = format(&tx, &stream)?;
+        let selection = request.map(|r| r.select(&job, &f)).transpose()?;
         let token = random()?;
-        let expires: i64 = tx.query_row(
+        let (expires, attempt): (i64, u64) = tx.query_row(
             "UPDATE jobs SET state='leased',lease_hash=?,expires=unixepoch()+?,attempts=attempts+1
-            WHERE id=? RETURNING expires",
+            WHERE id=? RETURNING expires,attempts",
             params![fingerprint(&token).0, ttl, id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let grant = Zeroizing::new(serde_json::to_string(
-            &serde_json::json!({"id":id,"job":job,
-            "token":token.as_str(),"expires":expires,"sample_rate_hz":f.sample_rate_hz,"channels":f.channels,"encoding":f.encoding}),
-        )?);
-        write_secret(out, &grant)?;
+        let mut grant = serde_json::json!({"id":id,"job":job,
+            "expires":expires,"attempt":attempt,"sample_rate_hz":f.sample_rate_hz,"channels":f.channels,"encoding":f.encoding});
+        if let Some(selected) = &selection {
+            grant["dispatch"] = serde_json::to_value(selected)?;
+        }
+        grant["token"] = token.as_str().into();
+        let encoded = Zeroizing::new(serde_json::to_string(&grant)?);
+        write_secret(out, &encoded)?;
         tx.commit()?;
-        Ok(id)
+        Ok((id, selection))
     }
 
     pub fn input(&mut self, id: &str, token: &str) -> Result<Vec<u8>> {
@@ -305,7 +417,7 @@ impl Vault {
                 "INSERT INTO artifacts(id,job,class,content) VALUES(?,?,?,?)",
                 params![id, id, class, content],
             )?;
-            if let Output::Transcript { text } = &r.output {
+            if let Output::Transcript { text } | Output::Timed { text, .. } = &r.output {
                 tx.execute("INSERT INTO result_index VALUES(?,?)", params![id, text])?;
             }
             tx.execute("UPDATE jobs SET state='done' WHERE id=?", [id])?;

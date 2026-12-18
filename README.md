@@ -101,7 +101,7 @@ Think of how a photo library groups familiar faces. Omni applies the same idea t
 
 Within a recording, speaker diarization tracks who spoke when. Across recordings, the system compares voice patterns from clear passages where only one person is speaking. Uncertain matches stay separate until you review them.
 
-Listen to a few sample clips before naming a group. The name carries back to earlier conversations. If one person appears in two groups, merge them. If a clip belongs to someone else, move it without relabeling the whole conversation.
+Run `omni review --library demo` to [review suggested voices locally](docs/voice-review.md). Listen to the permitted clips before confirming a name. The decision applies to the listed spans across earlier recordings. Use **Edit group** to move one clip, split out a new speaker or merge into a confirmed group. A rerun keeps names on exact source spans. Overlapping spans with changed boundaries appear under **Needs review**.
 
 ## Control over recording and retention
 
@@ -109,3 +109,11 @@ Listen to a few sample clips before naming a group. The name carries back to ear
 - Keep recording and long-term voice matching separate. Retain voice profiles only for participants who opt in.
 - Set independent retention periods for audio, transcripts, and voice profiles.
 - Show which clips, voice data, and search entries a deletion will affect before you confirm it.
+
+See [Local timeline](docs/timeline.md) for reader accounts, recording queries and time-limited playback.
+
+See [Local memory](docs/memory.md) for source-linked summaries.
+
+See [Visual sources](docs/vision.md) for optional image attachment, offline OCR and timeline navigation.
+
+The optional [PostgreSQL profile](docs/managed.md) stores encrypted pages for small-vault migration and parity testing.

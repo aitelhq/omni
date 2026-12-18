@@ -1,6 +1,6 @@
 # Omni system architecture
 
-**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The workspace implements local startup, [authenticated audio ingest](ingest.md), encrypted storage and replay. The [worker and retention guide](deployment.md) describes the current job queue, scoped access and live deletion. User sessions and model inference remain design targets.
+**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The workspace implements local startup, [authenticated audio ingest](ingest.md), encrypted storage and replay. The [worker and retention guide](deployment.md) describes the current job queue, scoped access and live deletion. The [timeline API](timeline.md) scopes reader sessions and transcript search to a single library.
 
 A phone should be able to keep recording while a GPU server restarts. Replacing a Korean speech model should leave the original recording and any speaker corrections intact. Adding a camera should require a capture adapter and a processor, with no change to how a user grants access or deletes a recording.
 
@@ -67,7 +67,7 @@ Use a local directory for media. The standalone profile uses embedded SQLite for
 - Publish a server executable per OS and CPU architecture. Bundle the web client and database driver. Require no compiler, Docker, Python, Node.js or external database for standalone use. Keep mutable state outside the installation directory.
 - Package native audio dependencies separately from the server. Document microphone permissions, system libraries and supported capture formats per OS. Never assume a successful cross-build proves microphone access.
 - Bind to loopback on first launch. For remote capture, explicitly configure a private listener, establish TLS trust and pair the device. Run each role with the minimum OS privileges it needs.
-- Ship signed release manifests with artifact checksums. Support offline installation from a verified bundle. Keep inference runtimes and model weights optional. Record model origin, license, digest, language coverage and hardware requirements. Verify compatibility and available storage before activating a pack. Preserve the previous working version on failure.
+- Ship signed release manifests with artifact checksums. Support offline installation from a verified bundle. Keep inference runtimes and model weights optional. Record model origin, license, digest, language coverage and hardware requirements. The [offline model installer](model-packs.md) checks compatibility and available storage before activating a pack on Apple Silicon. Preserve the previous working version on failure.
 - Keep recognition languages independent of the host locale. A user can add Korean or English support on a compatible worker without reinstalling the capture app. Report unsupported language or hardware combinations explicitly. Never fall back to a cloud provider automatically.
 - Keep SQLite on local storage with the server as its sole owner. Remote workers always use the job protocol. Test backup and restore before schema upgrades. Document migration between storage profiles before advertising it.
 
@@ -172,15 +172,15 @@ SQLite migrations run in an immediate transaction using `user_version`. Newer sc
 
 ## Replaceable processing
 
-The current CLI assigns one leased range at a time. A checksum worker verifies the full path without a model. Capability negotiation and the following model adapters are design targets.
+The CLI assigns one leased range at a time. The [worker protocol](workers.md) matches live and backfill requests to a compatible adapter before granting access. A checksum worker verifies the full path without a model. Speech adapters remain development targets.
 
 Each adapter declares its input types, output schema version, supported languages, streaming capability, hardware requirements and model revision. The server selects a compatible adapter by configuration. An offline adapter can backfill recordings. It cannot satisfy a live transcription request.
 
 A job contains an opaque ID, source range, operation, model revision and a short-lived lease. The server streams the authorized bytes to the worker. The queue holds references only. Validate the lease, library, result type, source bounds and deletion state before committing any result.
 
-- **Transcription** returns timestamped text revisions. Evaluate Korean CER, English WER and mixed-language examples separately.
+- **Transcription** returns timestamped text revisions. Evaluate Korean CER, English WER and mixed-language examples separately with the [local replay benchmark](../benchmarks/asr/README.md).
 - **Diarization** returns recording-local speaker IDs and possibly overlapping turns. Measure diarization error separately from transcription.
-- **Voice matching** accepts only eligible single-speaker spans. A recording-local speaker label never grants permission to keep a voice profile. Leave uncertain matches unlinked.
+- **Voice matching** uses [embeddings from eligible single-speaker spans](embeddings.md). A recording-local speaker label never grants permission to keep a voice profile. Keep uncertain matches unlinked and [review recurring voice suggestions](voice-groups.md) within the library.
 - **Future processors** can add OCR or summaries through new result types. An OCR worker has no reason to read audio or voice profiles.
 
 Key derived outputs by source range, operation, model revision and configuration digest. Deduplicate retries and track the active revision. Keep user names, merges, splits and corrections separately from model output. Reprocessing must preserve those edits and flag ambiguous mappings for review.
@@ -192,7 +192,7 @@ Assume a lost phone, an untrusted network peer and a compromised processor. The 
 - Pair devices with individual revocable credentials in platform secure storage. Require authenticated TLS even on a private network. Revocation closes active streams and blocks replay. Keep user sessions separate from upload grants.
 - Deny access by default. Scope worker credentials to one job, operation, range and expiry. Isolate adapters in separate processes with restricted filesystem access, no database access and outbound traffic limited to the server. Provision verified model files separately.
 - Encrypt media, metadata volumes, indexes and backups at rest. Keep keys outside the data directory and repository. Exclude raw audio, voice vectors, tokens and transcript text from telemetry.
-- Show a persistent recording indicator and provide immediate pause and stop. Do not retain cross-recording voice profiles by default. Require participant opt-in before persisting a profile or matching across sessions. If eligibility is unclear, keep labels local to the recording.
+- Show a persistent recording indicator and provide immediate pause and stop. Do not retain cross-recording voice profiles by default. Require [participant opt-in](consent.md) before persisting a profile or matching across sessions. If eligibility is unclear, keep labels local to the recording.
 - Maintain independent retention policies for audio, transcripts and profiles. Track source references for clips, embeddings, summaries and index entries. When audio expires, disable playback and show that the source expired on any separately retained transcript.
 - For a full deletion, preview affected objects, revoke reads, cancel jobs and mark the source deleted before purging derived copies. Reject late writes. Rebuild shared profiles from remaining eligible sources or remove them. On consent withdrawal, remove the affected profile and matches. Expire backup copies on a documented schedule and reapply deletion records before serving a restore.
 

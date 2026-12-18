@@ -14,8 +14,29 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Test listening recovery and late speaker corrections
+        run: python3 -m unittest deploy.test_reconcile
+      - name: Test voice quality filters without model downloads
+        run: |
+          python3 -m venv "$RUNNER_TEMP/voice"
+          "$RUNNER_TEMP/voice/bin/python" -m pip install --only-binary=:all: -r deploy/voice/requirements.txt
+          "$RUNNER_TEMP/voice/bin/python" -m unittest deploy.voice.test_worker
+      - name: Verify the embedded TypeScript review client
+        run: |
+          npx --yes --package typescript@5.9.3 tsc -p apps/review
+          git diff --exit-code -- apps/review/review.js
+          npx --yes --package typescript@5.9.3 tsc -p apps/timeline
+          git diff --exit-code -- apps/timeline/timeline.js
+      - name: Test offline model selection and rollback
+        run: python3 -m unittest deploy.test_packs
+      - name: Test recording boundaries and diarization metrics
+        run: python3 -m unittest deploy.diarization.test_turns
+      - name: Test transcript revisions and sample alignment
+        run: python3 -m unittest deploy.asr.test_timeline
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test ASR scoring without models or audio
+        run: python3 -m unittest discover -s benchmarks/asr
   build:
     name: Build and software tests (${{ matrix.os }})
     strategy:

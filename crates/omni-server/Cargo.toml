@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+ring = "0.17"
 omni-storage = { path = "../omni-storage" }
 omni-protocol = { path = "../omni-protocol" }
 axum = {version = "0.8", features = ["ws"]}
@@ -16,3 +17,6 @@ serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+postgres = ["omni-storage/postgres"]

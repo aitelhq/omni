@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Timeline · Omni</title>
+    <link rel="stylesheet" href="/timeline.css" />
+    <script type="module" src="/timeline.js"></script>
+  </head>
+  <body>
+    <header>
+      <b><span aria-hidden="true" class="mark">ıIIı</span> Omni</b
+      ><span>Timeline</span><button id="logout" hidden>Sign out</button>
+    </header>
+    <main>
+      <form id="login">
+        <span class="tag">Private library</span>
+        <h1>Open your timeline</h1>
+        <label
+          >Reader ID<input id="account" autocomplete="username" required
+        /></label>
+        <label
+          >Reader key<input
+            id="secret"
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <button class="primary">Sign in</button>
+      </form>
+      <p role="status" id="status"></p>
+      <section id="workspace" hidden>
+        <h1>Timeline</h1>
+        <form role="search" id="search">
+          <input
+            aria-label="Search transcripts"
+            id="phrase"
+            aria-keyshortcuts="Control+k Meta+k"
+            placeholder="Search transcripts"
+            required
+          />
+          <input
+            aria-label="Speaker name"
+            id="speaker"
+            placeholder="Speaker name"
+          />
+          <button class="primary">Search</button
+          ><button type="button" id="clear">All recordings</button>
+        </form>
+        <small id="keys"
+          >Ctrl + K to search · Arrow keys to seek one second · Space to play or
+          pause from the slider</small
+        >
+        <div class="columns">
+          <aside aria-labelledby="heading">
+            <h2 id="heading">Recordings</h2>
+            <div id="list"></div>
+            <button id="more" hidden>Load more</button>
+          </aside>
+          <article aria-labelledby="title">
+            <h2 tabindex="-1" id="title">Choose a recording</h2>
+            <div id="transport" hidden>
+              <button id="play" class="primary">Play</button
+              ><input
+                type="range"
+                id="seek"
+                min="0"
+                value="0"
+                aria-label="Playback position"
+                aria-describedby="keys"
+              /><span aria-hidden="true" id="position"></span>
+            </div>
+            <div id="images" aria-label="Recording images" role="region"></div>
+            <div role="region" aria-label="Transcript" id="transcript"></div>
+          </article>
+        </div>
+        <section id="memory" aria-label="Local memory">
+          <h2>Local memory</h2>
+          <form id="question">
+            <input
+              id="query"
+              placeholder="Ask about your recordings"
+              aria-label="Question"
+              required
+              maxlength="512"
+            /><button>Ask</button
+            ><button id="summary" type="button">Summarize recording</button>
+          </form>
+          <p role="status" id="answer"></p>
+          <div id="evidence"></div>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

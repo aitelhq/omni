@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod session;
+pub mod visual;
 use serde::{Deserialize, Serialize};
 
 /// Client monotonic offset and server wall time estimate at the first sample.

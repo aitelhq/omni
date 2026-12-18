@@ -10,3 +10,17 @@
 !docs/architecture.md
 !deploy/worker.py
 !deploy/fixture.py
+!deploy/voice/
+!deploy/voice/worker.py
+!deploy/voice/requirements.txt
+!apps/
+!apps/review/
+!apps/review/index.html
+!apps/review/review.js
+!apps/review/review.css
+!apps/timeline/
+!apps/timeline/index.html
+!apps/timeline/timeline.js
+!apps/timeline/timeline.css
+!deploy/memory/
+!deploy/memory/worker.py

@@ -1,6 +1,9 @@
 //! Optional TLS ingest and local process lifecycle. Administrative control stays on the filesystem.
 #![forbid(unsafe_code)]
 mod ingest;
+pub mod review;
+mod semantic;
+pub mod timeline;
 use axum::{Router, routing::get};
 use omni_storage::capture::Vault;
 use serde::{Deserialize, Serialize};
@@ -131,8 +134,55 @@ pub fn keygen(home: &Path, out: &Path) -> Result<()> {
     omni_storage::capture::new_key(&external(home, out)?)
 }
 
-pub fn vault(home: &Path) -> Result<Vault> {
+#[cfg(feature = "postgres")]
+fn managed(home: &Path) -> Result<omni_storage::capture::managed::Managed> {
+    Ok(serde_json::from_slice(&fs::read(
+        home.join("managed.json"),
+    )?)?)
+}
+#[cfg(feature = "postgres")]
+pub fn import_managed(home: &Path) -> Result<()> {
+    let _lock = acquire(home)?.ok_or("stop server before migration")?;
+    let backend = managed(home)?;
+    let key = key(home)?;
+    let source = home.join("data/capture.db");
+    std::thread::spawn(move || backend.import(&source, &key))
+        .join()
+        .map_err(|_| "managed import failed")?
+}
+pub fn with_vault<T: Send>(
+    home: &Path,
+    work: impl FnOnce(&mut Vault) -> Result<T> + Send,
+) -> Result<T> {
+    if home.join("managed.json").try_exists()? {
+        #[cfg(feature = "postgres")]
+        {
+            let backend = managed(home)?;
+            let key = key(home)?;
+            return std::thread::scope(|scope| {
+                scope
+                    .spawn(move || backend.run(&key, work))
+                    .join()
+                    .map_err(|_| "managed operation failed")?
+            });
+        }
+        #[cfg(not(feature = "postgres"))]
+        return Err("build with the postgres feature".into());
+    }
+    work(&mut vault(home)?)
+}
+
+fn vault(home: &Path) -> Result<Vault> {
     Vault::open(&home.join("data/capture.db"), &key(home)?)
+}
+
+pub fn dispatch_selected(
+    home: &Path,
+    request: &omni_storage::capture::jobs::dispatch::Request,
+    ttl: u32,
+    file: &Path,
+) -> Result<omni_storage::capture::jobs::dispatch::Selection> {
+    with_vault(home, |v| v.dispatch(request, ttl, &external(home, file)?))
 }
 
 pub fn dispatch(
@@ -142,29 +192,52 @@ pub fn dispatch(
     ttl: u32,
     file: &Path,
 ) -> Result<String> {
-    vault(home)?.lease(library, op, ttl, &external(home, file)?)
+    with_vault(home, |v| v.lease(library, op, ttl, &external(home, file)?))
 }
 
 pub fn pair(home: &Path, device: &str, library: &str, quota: u64, out: &Path) -> Result<()> {
     configure(home)?;
-    vault(home)?.pair(device, library, quota, &external(home, out)?)
+    with_vault(home, |v| {
+        v.pair(device, library, quota, &external(home, out)?)
+    })
 }
 
 pub fn revoke(home: &Path, device: &str) -> Result<()> {
-    vault(home)?.revoke(device)
+    with_vault(home, |v| v.revoke(device))
 }
 
-pub fn snapshot(home: &Path, archive: &Path, restore: bool) -> Result<()> {
+pub fn recovery_policy(home: &Path, out: &Path) -> Result<()> {
+    let secret = key(home)?;
+    with_vault(home, |v| v.recovery_policy(out, &secret))
+}
+
+pub fn snapshot(home: &Path, archive: &Path, policy: Option<&Path>) -> Result<()> {
     directory(home)?;
     let _lock = acquire(home)?.ok_or("stop the server before backup or restore")?;
     directory(&home.join("data"))?;
     let db = home.join("data/capture.db");
-    let (from, to) = if restore {
-        (archive, db.as_path())
-    } else {
-        (db.as_path(), archive)
-    };
-    omni_storage::capture::snapshot(from, to, &key(home)?, restore)
+    if home.join("managed.json").try_exists()? {
+        if policy.is_some() {
+            return Err("restore into a fresh standalone profile first".into());
+        }
+        #[cfg(feature = "postgres")]
+        {
+            let backend = managed(home)?;
+            let key = key(home)?;
+            return std::thread::scope(|scope| {
+                scope
+                    .spawn(move || backend.export(&key, archive))
+                    .join()
+                    .map_err(|_| "managed export failed")?
+            });
+        }
+        #[cfg(not(feature = "postgres"))]
+        return Err("build with the postgres feature".into());
+    }
+    match policy {
+        Some(plan) => omni_storage::capture::recovery::restore(archive, &db, &key(home)?, plan),
+        None => omni_storage::capture::snapshot(&db, archive, &key(home)?, false),
+    }
 }
 
 pub async fn serve(home: &Path) -> Result<()> {
@@ -181,7 +254,7 @@ pub async fn serve(home: &Path) -> Result<()> {
             external(home, &tls.private_key)?,
         )
         .await?;
-        Some((tls, ingest::router(vault(home)?)))
+        Some((tls, ingest::router(home)?))
     } else {
         None
     };

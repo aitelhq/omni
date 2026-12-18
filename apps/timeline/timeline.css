@@ -1,0 +1,259 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f6f8f7;
+  color: #16332e;
+  font:
+    15px/1.55 system-ui,
+    sans-serif;
+}
+header {
+  background: white;
+  border-bottom: 1px solid #dae4e1;
+  padding: 18px 6%;
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  color: #566c66;
+}
+header b {
+  font-size: 21px;
+  color: #183731;
+  letter-spacing: -1px;
+}
+.mark {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #006854;
+  color: white;
+  width: 34px;
+  height: 34px;
+  font-size: 16px;
+}
+#logout {
+  margin-left: auto;
+}
+main {
+  width: min(1120px, 90%);
+  margin: auto;
+  padding: 20px 0 60px;
+}
+#login,
+aside,
+article {
+  background: white;
+  border: 1px solid #dce5e1;
+  border-radius: 18px;
+  padding: 24px;
+  min-width: 0;
+}
+#login {
+  max-width: 426px;
+  margin: 10vh auto 1rem;
+  padding: 38px;
+}
+h1 {
+  font-size: 32px;
+  letter-spacing: -1.4px;
+  line-height: 1.18;
+  margin: 16px 0 26px;
+}
+h2 {
+  font-size: 17px;
+  margin: 0 0 18px;
+  overflow-wrap: anywhere;
+}
+input,
+button {
+  background: white;
+  border: 1px solid #ccd9d4;
+  border-radius: 9px;
+  color: inherit;
+  padding: 11px 14px;
+  font: inherit;
+  min-width: 0;
+}
+input {
+  width: 100%;
+  accent-color: #006854;
+}
+label {
+  display: block;
+  font-weight: 550;
+  margin-bottom: 18px;
+}
+label input {
+  margin-top: 6px;
+  font-weight: 400;
+}
+button {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+button:hover,
+button[aria-current="true"] {
+  background: #e2f4ed;
+  color: #005948;
+}
+button:disabled {
+  opacity: 0.54;
+  cursor: default;
+}
+.primary {
+  background: #006854;
+  color: white;
+  border-color: #006854;
+}
+.primary:hover {
+  background: #005240;
+  color: white;
+}
+#login button,
+#more {
+  width: 100%;
+}
+.tag,
+small {
+  color: #48665e;
+  font-size: 13px;
+}
+.tag {
+  background: #e1f3ea;
+  color: #006347;
+  padding: 5px 11px;
+  border-radius: 20px;
+  font-weight: 600;
+}
+.columns {
+  display: grid;
+  grid-template-columns: 32% 1fr;
+  gap: 18px;
+  margin-top: 22px;
+  align-items: start;
+}
+#search {
+  display: grid;
+  grid-template-columns: 2fr 1fr auto auto;
+  gap: 10px;
+}
+#list button,
+.line {
+  display: block;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border: 0;
+  padding: 14px;
+  font-weight: 450;
+  font-size: 15px;
+}
+small {
+  display: block;
+  font-weight: 550;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.line {
+  border-top: 1px solid #e1ebe7;
+  border-radius: 0;
+  padding: 18px 8px;
+  white-space: pre-wrap;
+}
+.line:disabled {
+  opacity: 1;
+  color: #52685e;
+}
+#transport:not([hidden]) {
+  display: flex;
+  align-items: center;
+  background: #eef6f2;
+  border-radius: 12px;
+  padding: 12px;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+#position {
+  font: 13px monospace;
+  white-space: nowrap;
+}
+#status {
+  text-align: center;
+  color: #80511f;
+}
+#list {
+  max-height: 65vh;
+  overflow: auto;
+}
+:focus-visible {
+  outline: 3px solid #048374;
+  outline-offset: 2px;
+}
+@media (max-width: 720px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+  #list {
+    max-height: 200px;
+  }
+  #search {
+    grid-template-columns: 1fr 1fr;
+  }
+  aside,
+  article,
+  #login {
+    padding: 16px;
+  }
+  header {
+    gap: 12px;
+  }
+  input {
+    font-size: 16px;
+  }
+  #position {
+    font-size: 11px;
+  }
+  #transport input {
+    padding: 0;
+  }
+}
+#memory {
+  background: white;
+  padding: 22px;
+  border: 1px solid #dce5e1;
+  border-radius: 18px;
+  margin-top: 20px;
+}
+#question {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#query {
+  flex: 1 1 220px;
+}
+#evidence button {
+  width: 100%;
+  text-align: left;
+  margin-top: 8px;
+}
+#images {
+  display: flex;
+  gap: 12px;
+  overflow: auto;
+}
+#images button {
+  flex: 0 0 min(280px, 90%);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#images img {
+  display: block;
+  width: 100%;
+  max-height: 170px;
+  object-fit: contain;
+  margin-top: 8px;
+}

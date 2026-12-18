@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+mod ocr;
+mod voice;
 use clap::{Parser, Subcommand};
 use omni_server::Result;
 use omni_storage::capture::jobs::{Operation, Retention};
@@ -16,6 +18,27 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[cfg(feature = "postgres")]
+    ImportManaged,
+    /// Process one pending image in an offline OCR container
+    Ocr {
+        #[arg(long)]
+        library: String,
+    },
+    /// Rebuild the local text index from active, retained final revisions
+    RebuildSearch,
+    /// Issue a local timeline account secret to a new private file
+    AddReader {
+        id: String,
+        #[arg(long)]
+        library: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Remove a reader and all their sessions
+    RemoveReader { id: String },
+    /// Start the private timeline API on a random loopback port
+    Timeline,
     /// Verify and archive committed PCM chunks as FLAC
     Archive {
         #[arg(long)]
@@ -24,6 +47,14 @@ enum Command {
     },
     /// Queue a JSON source-range request and print its job ID
     Enqueue { manifest: PathBuf },
+    /// Match an exact queued job to a local adapter manifest before leasing
+    Dispatch {
+        manifest: PathBuf,
+        #[arg(long, default_value_t = 300)]
+        ttl: u32,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Dispatch the oldest queued or expired job to a new private file
     Lease {
         #[arg(long)]
@@ -34,6 +65,41 @@ enum Command {
         ttl: u32,
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Record participant consent from a private JSON file
+    Consent { manifest: PathBuf },
+    /// Extract one consented voice embedding with a trusted local Python runtime
+    Embed {
+        manifest: PathBuf,
+        #[arg(long)]
+        python: PathBuf,
+        #[arg(long)]
+        model: PathBuf,
+    },
+    /// Start a private, temporary loopback voice review session
+    Review {
+        /// Enable destructive privacy operations for this library
+        #[arg(long)]
+        manage: bool,
+        #[arg(long)]
+        library: String,
+    },
+    /// Suggest anonymous recurring voices from active, compatible profiles
+    VoiceGroups {
+        #[arg(long)]
+        library: String,
+    },
+    /// Check the latest decision for an opaque participant ID
+    ConsentStatus {
+        #[arg(long)]
+        library: String,
+        participant: String,
+    },
+    /// Print a private recording snapshot for local reconciliation
+    Listening {
+        #[arg(long)]
+        library: String,
+        recording: String,
     },
     /// Preview deletion and obtain a confirmation tied to its impact
     Preview {
@@ -88,7 +154,13 @@ enum Command {
     /// Snapshot encrypted capture data while stopped
     Backup { archive: PathBuf },
     /// Restore to an empty profile with all grants disabled
-    Restore { archive: PathBuf },
+    Restore {
+        archive: PathBuf,
+        #[arg(long)]
+        policy: PathBuf,
+    },
+    /// Export the latest encrypted deletion and retention decisions
+    RecoveryPolicy { out: PathBuf },
 }
 
 #[tokio::main]
@@ -102,13 +174,29 @@ async fn main() -> Result<()> {
         return Err("Empty data directory".into());
     }
     match cli.command {
+        #[cfg(feature = "postgres")]
+        Command::ImportManaged => omni_server::import_managed(&home)?,
         Command::Archive { library, recording } => println!(
             "Archived {} chunks",
-            omni_server::vault(&home)?.archive(&library, &recording)?
+            omni_server::with_vault(&home, |v| v.archive(&library, &recording))?
         ),
         Command::Enqueue { manifest } => {
             let job = serde_json::from_reader(std::fs::File::open(manifest)?)?;
-            println!("{}", omni_server::vault(&home)?.enqueue(&job)?);
+            println!("{}", omni_server::with_vault(&home, |v| v.enqueue(&job))?);
+        }
+        Command::Dispatch { manifest, ttl, out } => {
+            use std::io::Read;
+            let mut data = Vec::new();
+            std::fs::File::open(manifest)?
+                .take(65537)
+                .read_to_end(&mut data)?;
+            if data.len() > 65536 {
+                return Err("capability manifest exceeds 64 KiB".into());
+            }
+            let request =
+                serde_json::from_slice(&data).map_err(|_| "invalid capability manifest")?;
+            let selected = omni_server::dispatch_selected(&home, &request, ttl, &out)?;
+            println!("{}", serde_json::to_string(&selected)?);
         }
         Command::Lease {
             library,
@@ -119,15 +207,74 @@ async fn main() -> Result<()> {
             let op: Operation = serde_json::from_value(serde_json::Value::String(operation))?;
             println!("{}", omni_server::dispatch(&home, &library, op, ttl, &out)?);
         }
+        Command::Consent { manifest } => {
+            use std::io::Read;
+            let mut data = Vec::new();
+            std::fs::File::open(manifest)?
+                .take(4097)
+                .read_to_end(&mut data)?;
+            if data.len() > 4096 {
+                return Err("consent manifest exceeds 4 KiB".into());
+            }
+            let event = serde_json::from_slice(&data).map_err(|_| "invalid consent manifest")?;
+            println!(
+                "{}",
+                omni_server::with_vault(&home, |v| v.record_consent(&event))?
+            );
+        }
+        Command::Embed {
+            manifest,
+            python,
+            model,
+        } => voice::embed(&home, &manifest, &python, &model)?,
+        Command::AddReader { id, library, out } => {
+            omni_server::with_vault(&home, |v| v.add_reader(&id, &library, &out))?
+        }
+        Command::RemoveReader { id } => omni_server::with_vault(&home, |v| v.remove_reader(&id))?,
+        Command::RebuildSearch => println!(
+            "{}",
+            omni_server::with_vault(&home, |v| v.rebuild_search())?
+        ),
+        Command::Ocr { library } => println!(
+            "{}",
+            serde_json::to_string(
+                &omni_server::with_vault(&home, |v| v.process_image(&library, ocr::recognize))?
+            )?
+        ),
+        Command::Timeline => omni_server::timeline::serve(home).await?,
+        Command::Review { library, manage } => {
+            omni_server::review::serve(home, library, manage).await?
+        }
+        Command::VoiceGroups { library } => {
+            println!(
+                "{}",
+                serde_json::to_string(
+                    &omni_server::with_vault(&home, |v| v.voice_groups(&library))?
+                )?
+            );
+        }
+        Command::ConsentStatus {
+            library,
+            participant,
+        } => {
+            println!(
+                "{}",
+                omni_server::with_vault(&home, |v| v.consent_status(&library, &participant))?
+            );
+        }
+        Command::Listening { library, recording } => {
+            let snapshot = omni_server::with_vault(&home, |v| v.listening(&library, &recording))?;
+            println!("{}", serde_json::to_string(&snapshot)?);
+        }
         Command::Preview { library, recording } => {
-            let impact = omni_server::vault(&home)?.preview(&library, &recording)?;
+            let impact = omni_server::with_vault(&home, |v| v.preview(&library, &recording))?;
             println!("{}", serde_json::to_string_pretty(&impact)?);
         }
         Command::Delete {
             library,
             recording,
             confirm,
-        } => omni_server::vault(&home)?.delete(&library, &recording, &confirm)?,
+        } => omni_server::with_vault(&home, |v| v.delete(&library, &recording, &confirm))?,
         Command::Retention {
             library,
             recording,
@@ -135,17 +282,19 @@ async fn main() -> Result<()> {
             text_until,
             profile_until,
         } => {
-            omni_server::vault(&home)?.set_retention(
-                &library,
-                &recording,
-                Retention {
-                    audio_until,
-                    text_until,
-                    profile_until,
-                },
-            )?;
+            omni_server::with_vault(&home, |v| {
+                v.set_retention(
+                    &library,
+                    &recording,
+                    Retention {
+                        audio_until,
+                        text_until,
+                        profile_until,
+                    },
+                )
+            })?;
         }
-        Command::Sweep => omni_server::vault(&home)?.sweep()?,
+        Command::Sweep => omni_server::with_vault(&home, |v| v.sweep())?,
         Command::Keygen { out } => omni_server::keygen(&home, &out)?,
         Command::Pair {
             device,
@@ -154,8 +303,11 @@ async fn main() -> Result<()> {
             token_file,
         } => omni_server::pair(&home, &device, &library, quota_bytes, &token_file)?,
         Command::Revoke { device } => omni_server::revoke(&home, &device)?,
-        Command::Backup { archive } => omni_server::snapshot(&home, &archive, false)?,
-        Command::Restore { archive } => omni_server::snapshot(&home, &archive, true)?,
+        Command::Backup { archive } => omni_server::snapshot(&home, &archive, None)?,
+        Command::RecoveryPolicy { out } => omni_server::recovery_policy(&home, &out)?,
+        Command::Restore { archive, policy } => {
+            omni_server::snapshot(&home, &archive, Some(&policy))?
+        }
         Command::Init => {
             omni_server::init(&home)?;
             println!("Initialized {}", home.display())
