@@ -694,3 +694,56 @@ fn delegated_scope_is_bounded_expiring_and_audited_without_content() -> Result<(
     assert_eq!(events, "issued,denied,denied,denied,search,revoked,issued");
     Ok(())
 }
+
+fn test_image(v: &mut Vault) -> Result<String> {
+    use omni_protocol::visual::{Clock, Source};
+    let mut data = vec![];
+    let mut enc = png::Encoder::new(&mut data, 2, 1);
+    enc.set_color(png::ColorType::Rgb);
+    enc.write_header()?.write_image_data(&[0; 6])?;
+    let clock = Clock {
+        recording: "rec".into(),
+        anchor_us: 500,
+        anchor_frame: 1,
+        until_us: 550,
+    };
+    v.attach_image(
+        "demo",
+        clock,
+        521,
+        Source::VideoFrame {
+            presentation_us: 50,
+        },
+        &data,
+    )
+}
+
+#[test]
+fn ocr_checks_coordinates_scope_and_deletion_during_work() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    test_image(&mut v)?;
+    assert!(v.process_image("foreign", |_| panic!())?.is_none());
+    let tsv = "level\tpage_num\tx\n5\t1\t1\t1\t1\t1\t0\t0\t2\t1\t90\t서울";
+    assert!(
+        v.process_image("demo", |_| Ok(tsv.replace("\t2\t", "\t3\t")))
+            .is_err()
+    );
+    let mut operator = Vault::open(&dir.path().join("capture.db"), &dir.path().join("key"))?;
+    assert!(
+        v.process_image("demo", |bytes| {
+            assert!(bytes.starts_with(b"\x89PNG"));
+            let preview = operator.preview("demo", "rec")?;
+            assert_eq!(preview.images, 1);
+            operator.delete("demo", "rec", &preview.confirmation)?;
+            Ok(tsv.into())
+        })
+        .is_err()
+    );
+    assert_eq!(
+        v.0.query_row("SELECT count(*) FROM image_text", [], |r| r
+            .get::<_, usize>(0))?,
+        0
+    );
+    Ok(())
+}

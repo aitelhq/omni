@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod ocr;
 mod voice;
 use clap::{Parser, Subcommand};
 use omni_server::Result;
@@ -17,6 +18,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Process one pending image in an offline OCR container
+    Ocr {
+        #[arg(long)]
+        library: String,
+    },
     /// Rebuild the local text index from active, retained final revisions
     RebuildSearch,
     /// Issue a local timeline account secret to a new private file
@@ -203,6 +209,12 @@ async fn main() -> Result<()> {
         }
         Command::RemoveReader { id } => omni_server::vault(&home)?.remove_reader(&id)?,
         Command::RebuildSearch => println!("{}", omni_server::vault(&home)?.rebuild_search()?),
+        Command::Ocr { library } => println!(
+            "{}",
+            serde_json::to_string(
+                &omni_server::vault(&home)?.process_image(&library, ocr::recognize)?
+            )?
+        ),
         Command::Timeline => omni_server::timeline::serve(home).await?,
         Command::Review { library, manage } => {
             omni_server::review::serve(home, library, manage).await?
