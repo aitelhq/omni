@@ -54,6 +54,11 @@ jobs:
       - run: cargo +stable build --locked -p omni-capture --features desktop --bin omni-capture
       - run: cargo +stable build --workspace --locked
       - run: cargo +stable test --workspace --locked
+      - name: Rehearse device revocation and restored timeline playback
+        if: runner.os == 'Linux'
+        run: |
+          cargo +stable build --locked -p omni-capture --example fixture
+          python3 scripts/operator-smoke.py
       - name: Record validation scope
         shell: bash
         run: echo "Native build and software tests only. No physical microphone or GPU was tested." >> "$GITHUB_STEP_SUMMARY"

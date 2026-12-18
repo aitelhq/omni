@@ -1,6 +1,6 @@
 # Encrypted audio ingest
 
-This development path accepts synthetic PCM fixtures from native clients. It does not include a microphone app, playback or a production identity service. The [integration test](../crates/omni-cli/tests/upload.rs) is a runnable reference client.
+This development path accepts synthetic PCM fixtures from native clients. For microphone clients and authenticated local playback, follow the [operator runbook](operations.md). The [integration test](../crates/omni-cli/tests/upload.rs) is a runnable reference client.
 
 ## Exercise the complete path
 
