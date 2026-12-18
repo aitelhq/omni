@@ -1,5 +1,5 @@
 //! Exercise real encrypted queue, ingest and restart paths without a microphone.
-use omni_protocol::{PcmHeader, session::Offer};
+use omni_protocol::session::Offer;
 use omni_storage::{
     capture::{Hello, Result, Vault, new_key},
     spool::Spool,
@@ -53,19 +53,14 @@ fn synthetic_day() -> Result<()> {
                 Duration::from_secs((seq + 1) * 30).saturating_sub(started.elapsed()),
             )
         }
-        let h = PcmHeader {
-            version: 1,
-            recording_id: rec.clone(),
-            stream_id: stream.clone(),
-            sequence: seq,
-            media_type: "audio/pcm".into(),
-            encoding: "s16le".into(),
-            sample_rate_hz: 8000,
-            channels: 1,
-            start_sample: seq * FRAMES,
-            sample_count: FRAMES,
-            payload_bytes: FRAMES * 2,
-        };
+        // Exercise the v1 wire contract even when the server also supports
+        // optional timing anchors from newer capture clients.
+        let h = serde_json::json!({
+            "version":1,"recording_id":rec,"stream_id":stream,"sequence":seq,
+            "media_type":"audio/pcm","encoding":"s16le","sample_rate_hz":8000,
+            "channels":1,"start_sample":seq*FRAMES,"sample_count":FRAMES,
+            "payload_bytes":FRAMES*2
+        });
         let raw = serde_json::to_vec(&h)?;
         let mut wire = (raw.len() as u32).to_be_bytes().to_vec();
         wire.extend_from_slice(&raw);
