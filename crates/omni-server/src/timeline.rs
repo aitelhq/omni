@@ -183,6 +183,23 @@ async fn retrieve(
     })
     .await
 }
+async fn issue(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Json(req): Json<omni_storage::capture::jobs::integrations::Issue>,
+) -> Reply<Json<Value>> {
+    let token = bearer(&h)?;
+    run(home, move |v| Ok(Json(v.issue_integration(&token, req)?))).await
+}
+async fn revoke(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Reply<StatusCode> {
+    let token = bearer(&h)?;
+    run(home, move |v| v.revoke_integration(&token, &id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 async fn search(
     State(home): State<PathBuf>,
     h: HeaderMap,
@@ -224,6 +241,8 @@ pub async fn serve(home: PathBuf) -> Result<()> {
         .route("/api/recordings/{id}/summary", post(summary))
         .route("/api/ask", post(ask))
         .route("/api/retrieve", post(retrieve))
+        .route("/api/grants", post(issue))
+        .route("/api/grants/{id}/revoke", post(revoke))
         .route("/api/search", post(search))
         .route("/api/recordings", post(list))
         .route("/api/recordings/{id}", get(recording))
