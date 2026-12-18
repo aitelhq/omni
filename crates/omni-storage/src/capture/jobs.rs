@@ -6,6 +6,7 @@ use std::path::Path;
 use zeroize::Zeroizing;
 pub mod dispatch;
 mod listening;
+pub mod memory;
 pub mod people;
 mod retention;
 pub mod search;

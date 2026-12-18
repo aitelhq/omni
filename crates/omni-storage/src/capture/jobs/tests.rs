@@ -555,3 +555,49 @@ fn search_tracks_revisions_ranges_and_grants() -> Result<()> {
     assert_eq!(v.rebuild_search()?, 0);
     Ok(())
 }
+
+#[test]
+fn summary_links_only_live_finals_and_cascades() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let key = dir.path().join("reader");
+    v.add_reader("a", "demo", &key)?;
+    let token = v.login("a", &fs::read_to_string(key)?)?;
+    assert!(v.with_reader(&token, |r| r.summary("rec"))?.uncertain);
+    for (i, text) in ["첫 회의입니다.", "Revised meeting."]
+        .into_iter()
+        .enumerate()
+    {
+        let id = v.enqueue(&Job {
+            model: format!("test@{i}"),
+            ..job()
+        })?;
+        let (_, lease) = claim(&mut v, &dir.path().join(format!("grant{i}")))?;
+        v.complete(
+            &id,
+            &lease,
+            &Submission {
+                output: Output::Transcript { text: text.into() },
+                ..output()
+            },
+        )?;
+        assert_eq!(
+            v.0.query_row("SELECT count(*) FROM summary_spans", [], |r| r
+                .get::<_, u64>(0))?,
+            0
+        );
+        let summary = v.with_reader(&token, |r| r.summary("rec"))?;
+        assert!(!summary.uncertain);
+        assert_eq!(summary.claims[0].text, text);
+        assert_eq!(summary.claims[0].job, id);
+    }
+    let preview = v.preview("demo", "rec")?;
+    v.delete("demo", "rec", &preview.confirmation)?;
+    assert!(v.with_reader(&token, |r| r.summary("rec")).is_err());
+    assert_eq!(
+        v.0.query_row("SELECT count(*) FROM summary_spans", [], |r| r
+            .get::<_, u64>(0))?,
+        0
+    );
+    Ok(())
+}
