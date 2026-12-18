@@ -118,8 +118,8 @@ impl Vault {
             .unwrap_or_else(|| serde_json::json!({"decision":"unknown","allowed":false})))
     }
 
-    /// Only the trusted operator can attest which participant spoke a particular turn.
-    pub fn begin_profile(
+    #[cfg(test)]
+    pub(super) fn begin_profile(
         &mut self,
         library: &str,
         participant: &str,
@@ -128,65 +128,20 @@ impl Vault {
         turn: &Turn,
         model: &str,
     ) -> Result<String> {
-        if model.trim().is_empty() || model.len() > 128 {
-            return Err("missing voice model revision".into());
-        }
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (stream, content): (String, String) = tx.query_row(
-            "SELECT j.stream,a.content FROM jobs j JOIN sessions s ON s.id=j.stream
-             JOIN devices d ON d.id=s.device JOIN lifetimes l ON l.stream=s.id
-             JOIN artifacts a ON a.id=j.id AND a.job=j.id AND a.class='text'
-             JOIN voice_grants g ON g.library=d.library
-             WHERE g.id=? AND g.library=? AND g.participant=? AND j.id=?
-             AND j.operation='diarize' AND j.state='done'
-             AND (l.text_until IS NULL OR l.text_until>unixepoch())
-             AND (l.profile_until IS NULL OR l.profile_until>unixepoch())",
-            params![grant, library, participant, job],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        require_audio(&tx, &stream)?;
-        let Output::Turns { turns } = serde_json::from_str::<Submission>(&content)?.output else {
-            return Err("missing speaker turns".into());
-        };
-        let mut overlaps = turns
-            .iter()
-            .filter(|t| t.start < turn.end && turn.start < t.end);
-        if turn.start >= turn.end
-            || !overlaps.next().is_some_and(|t| {
-                t.speaker == turn.speaker && t.start <= turn.start && t.end >= turn.end
-            })
-            || overlaps.next().is_some()
-        {
-            return Err("ambiguous voice source".into());
-        }
-        let id = random()?.to_string();
-        tx.execute("INSERT INTO voice_profiles(id,grant_id,job,speaker,first_sample,end_sample,model) VALUES(?,?,?,?,?,?,?)",
-            params![id,grant,job,turn.speaker,turn.start,turn.end,model])?;
+        authorize(&tx, library, participant, grant, job, turn)?;
+        let id = reserve(&tx, grant, job, turn, model)?;
         tx.commit()?;
         Ok(id)
-    }
-
-    pub fn finish_profile(&self, id: &str, embedding: &[u8]) -> Result<()> {
-        if embedding.is_empty()
-            || embedding.len() > 65536
-            || self.0.execute(
-                "UPDATE voice_profiles SET embedding=? WHERE id=? AND embedding IS NULL
-             AND id IN (SELECT id FROM eligible_profiles WHERE id=?2)",
-                params![embedding, id],
-            )? != 1
-        {
-            return Err("ineligible profile result".into());
-        }
-        Ok(())
     }
 
     pub fn begin_match(&self, library: &str, left: &str, right: &str) -> Result<String> {
         let id = random()?.to_string();
         if self.0.execute("INSERT INTO voice_matches(id,lhs,rhs)
             SELECT ?1,a.id,b.id FROM eligible_profiles a JOIN eligible_profiles b
-            ON a.library=b.library AND a.model=b.model AND a.stream!=b.stream
+            ON a.library=b.library AND a.model=b.model AND length(a.embedding)=length(b.embedding) AND a.stream!=b.stream
             WHERE a.library=?2 AND a.id=?3 AND b.id=?4 AND a.embedding IS NOT NULL AND b.embedding IS NOT NULL",
             params![id,library,left,right])?!=1 {
             return Err("ineligible voice comparison".into());
@@ -217,4 +172,69 @@ impl Vault {
         }
         Ok(())
     }
+}
+
+fn authorize(
+    tx: &Connection,
+    library: &str,
+    participant: &str,
+    grant: &str,
+    job: &str,
+    turn: &Turn,
+) -> Result<String> {
+    let (stream, content): (String, String) = tx.query_row(
+        "SELECT j.stream,a.content FROM jobs j JOIN sessions s ON s.id=j.stream
+             JOIN devices d ON d.id=s.device JOIN lifetimes l ON l.stream=s.id
+             JOIN artifacts a ON a.id=j.id AND a.job=j.id AND a.class='text'
+             JOIN voice_grants g ON g.library=d.library
+             WHERE g.id=? AND g.library=? AND g.participant=? AND j.id=?
+             AND j.operation='diarize' AND j.state='done'
+             AND (l.text_until IS NULL OR l.text_until>unixepoch())
+             AND (l.profile_until IS NULL OR l.profile_until>unixepoch())",
+        params![grant, library, participant, job],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    require_audio(tx, &stream)?;
+    let Output::Turns { turns } = serde_json::from_str::<Submission>(&content)?.output else {
+        return Err("missing speaker turns".into());
+    };
+    let mut overlaps = turns
+        .iter()
+        .filter(|t| t.start < turn.end && turn.start < t.end);
+    if turn.start >= turn.end
+        || !overlaps.next().is_some_and(|t| {
+            t.speaker == turn.speaker && t.start <= turn.start && t.end >= turn.end
+        })
+        || overlaps.next().is_some()
+    {
+        return Err("ambiguous voice source".into());
+    }
+
+    Ok(stream)
+}
+
+fn reserve(tx: &Connection, grant: &str, job: &str, turn: &Turn, model: &str) -> Result<String> {
+    let id = random()?.to_string();
+    tx.execute(
+        "INSERT INTO voice_profiles(id,grant_id,job,speaker,first_sample,end_sample,model)
+         VALUES(?,?,?,?,?,?,?)",
+        params![id, grant, job, turn.speaker, turn.start, turn.end, model],
+    )?;
+    Ok(id)
+}
+
+mod embeddings;
+pub use embeddings::{DIMENSIONS, EmbeddingReceipt, EmbeddingRequest, MODEL};
+pub(super) fn finish_profile(c: &Connection, id: &str, embedding: &[u8]) -> Result<()> {
+    if embedding.is_empty()
+        || embedding.len() > 65536
+        || c.execute(
+            "UPDATE voice_profiles SET embedding=? WHERE id=? AND embedding IS NULL
+             AND id IN (SELECT id FROM eligible_profiles WHERE id=?2)",
+            params![embedding, id],
+        )? != 1
+    {
+        return Err("ineligible profile result".into());
+    }
+    Ok(())
 }

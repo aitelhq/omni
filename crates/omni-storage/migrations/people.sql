@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS voice_profiles (
     embedding BLOB
 ) STRICT;
 CREATE INDEX IF NOT EXISTS voice_owner ON voice_profiles(grant_id);
+CREATE INDEX IF NOT EXISTS voice_span ON voice_profiles(grant_id,job,speaker,first_sample,end_sample,model);
 CREATE INDEX IF NOT EXISTS voice_source ON voice_profiles(job);
 CREATE TABLE IF NOT EXISTS voice_matches (
     id TEXT PRIMARY KEY,

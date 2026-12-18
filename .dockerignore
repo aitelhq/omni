@@ -10,3 +10,6 @@
 !docs/architecture.md
 !deploy/worker.py
 !deploy/fixture.py
+!deploy/voice/
+!deploy/voice/worker.py
+!deploy/voice/requirements.txt
