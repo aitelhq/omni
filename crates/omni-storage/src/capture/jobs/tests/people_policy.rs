@@ -1,0 +1,224 @@
+use super::*;
+use crate::capture::{
+    jobs::people::{Consent, Decision, Scope},
+    snapshot,
+};
+
+fn event(person: &str, decision: Decision) -> Consent {
+    Consent {
+        library: "demo".into(),
+        participant: person.into(),
+        scope: Scope::VoiceProfileAndMatching,
+        evidence: "receipt-7".into(),
+        previous: None,
+        decision,
+    }
+}
+
+fn turn() -> Turn {
+    Turn {
+        start: 1,
+        end: 2,
+        speaker: 1,
+    }
+}
+
+fn diarize(v: &mut Vault, root: &Path, recording: &str) -> Result<String> {
+    let id = v.enqueue(&Job {
+        recording: recording.into(),
+        operation: Operation::Diarize,
+        ..job()
+    })?;
+    let file = root.join(recording);
+    v.lease("demo", Operation::Diarize, 120, &file)?;
+    let lease: serde_json::Value = serde_json::from_slice(&fs::read(file)?)?;
+    v.complete(
+        &id,
+        lease["token"].as_str().unwrap(),
+        &Submission {
+            recording: recording.into(),
+            output: Output::Turns {
+                turns: vec![
+                    Turn { end: 3, ..turn() },
+                    Turn {
+                        start: 2,
+                        end: 3,
+                        speaker: 2,
+                    },
+                ],
+            },
+            ..output()
+        },
+    )?;
+    Ok(id)
+}
+
+#[test]
+fn local_turns_do_not_authorize_profiles() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let job = diarize(&mut v, dir.path(), "rec")?;
+    assert_eq!(v.consent_status("demo", "p")?["allowed"], false);
+    assert!(
+        v.begin_profile("demo", "p", "unknown", &job, &turn(), "v1")
+            .is_err()
+    );
+    let declined = v.record_consent(&event("p", Decision::Decline))?;
+    assert!(
+        v.begin_profile("demo", "p", &declined, &job, &turn(), "v1")
+            .is_err()
+    );
+    let mut allow = event("p", Decision::Allow);
+    assert!(v.record_consent(&allow).is_err());
+    allow.previous = Some(declined);
+    let grant = v.record_consent(&allow)?;
+    assert_eq!(v.consent_status("demo", "p")?["evidence"], "receipt-7");
+    assert_eq!(v.consent_status("elsewhere", "p")?["allowed"], false);
+    assert!(
+        v.begin_profile("demo", "other", &grant, &job, &turn(), "v1")
+            .is_err()
+    );
+    assert!(
+        v.begin_profile("elsewhere", "p", &grant, &job, &turn(), "v1")
+            .is_err()
+    );
+    assert!(
+        v.begin_profile("demo", "p", &grant, &job, &Turn { end: 3, ..turn() }, "v1")
+            .is_err()
+    );
+    let preview = v.preview("demo", "rec")?;
+    assert_eq!(
+        (
+            preview.artifacts,
+            preview.voice_profiles,
+            preview.voice_matches
+        ),
+        (1, 0, 0)
+    );
+    Ok(())
+}
+
+#[test]
+fn withdrawal_revokes_both_sides_and_rejects_delayed_writes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut v = fixture(root)?;
+    v.0.execute_batch("INSERT INTO sessions SELECT 's2','rec2',device,format,conversion,next_seq FROM sessions;
+        INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm) SELECT 's2',seq,first_sample,end_sample,pcm FROM chunks;
+        UPDATE devices SET used=16;
+        INSERT INTO devices VALUES ('d2','other',x'01',0,1024,0);")?;
+    let first = diarize(&mut v, root, "rec")?;
+    let second = diarize(&mut v, root, "rec2")?;
+    let a = v.record_consent(&event("a", Decision::Allow))?;
+    let b = v.record_consent(&event("b", Decision::Allow))?;
+    let foreign = v.record_consent(&Consent {
+        library: "other".into(),
+        ..event("a", Decision::Allow)
+    })?;
+    assert!(
+        v.begin_profile("other", "a", &foreign, &first, &turn(), "v1")
+            .is_err()
+    );
+    let left = v.begin_profile("demo", "a", &a, &first, &turn(), "v1")?;
+    let pending = v.begin_profile("demo", "a", &a, &first, &turn(), "v2")?;
+    let right = v.begin_profile("demo", "b", &b, &second, &turn(), "v1")?;
+    v.finish_profile(&left, b"fixture-a")?;
+    v.finish_profile(&right, b"fixture-b")?;
+    assert!(v.begin_match("other", &left, &right).is_err());
+    let done = v.begin_match("demo", &left, &right)?;
+    v.finish_match(&done, 0.4)?;
+    let running = v.begin_match("demo", &right, &left)?;
+    let worker = Vault::open(&root.join("capture.db"), &root.join("key"))?;
+    assert!(worker.match_active(&running)?);
+    assert_eq!(v.preview("demo", "rec")?.voice_matches, 2);
+    let withdrawn = v.record_consent(&event("a", Decision::Withdraw))?;
+    assert!(!worker.match_active(&running)?);
+    assert!(
+        !worker.consent_status("demo", "a")?["allowed"]
+            .as_bool()
+            .unwrap()
+    );
+    assert_eq!(worker.consent_status("other", "a")?["allowed"], true);
+    let preview = v.preview("demo", "rec")?;
+    assert_eq!(
+        (
+            preview.artifacts,
+            preview.voice_profiles,
+            preview.voice_matches
+        ),
+        (1, 0, 0)
+    );
+    assert_eq!(v.preview("demo", "rec2")?.voice_profiles, 1);
+    assert!(v.record_consent(&event("a", Decision::Allow)).is_err());
+    let new = v.record_consent(&Consent {
+        previous: Some(withdrawn),
+        ..event("a", Decision::Allow)
+    })?;
+    assert_ne!(a, new);
+    assert!(worker.finish_match(&running, 0.9).is_err());
+    assert!(worker.finish_profile(&pending, b"late").is_err());
+    assert!(
+        v.begin_profile("demo", "a", &a, &first, &turn(), "v1")
+            .is_err()
+    );
+    assert!(v.begin_match("demo", &left, &right).is_err());
+    Ok(())
+}
+
+#[test]
+fn restore_resets_permission_and_retention_blocks_late_results() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut v = fixture(root)?;
+    let job = diarize(&mut v, root, "rec")?;
+    let id = v.record_consent(&event("a", Decision::Allow))?;
+    let ticket = v.begin_profile("demo", "a", &id, &job, &turn(), "v1")?;
+    let key = root.join("key");
+    snapshot(&root.join("capture.db"), &root.join("backup"), &key, false)?;
+    v.set_retention(
+        "demo",
+        "rec",
+        Retention {
+            audio_until: None,
+            text_until: None,
+            profile_until: Some(1),
+        },
+    )?;
+    assert!(v.finish_profile(&ticket, b"late").is_err());
+    assert!(
+        v.begin_profile("demo", "a", &id, &job, &turn(), "v1")
+            .is_err()
+    );
+    v.record_consent(&event("a", Decision::Withdraw))?;
+    snapshot(&root.join("backup"), &root.join("restored"), &key, true)?;
+    let mut copy = Vault::open(&root.join("restored"), &key)?;
+    assert_eq!(
+        copy.consent_status("demo", "a")?["decision"],
+        "restore_reset"
+    );
+    assert_eq!(copy.preview("demo", "rec")?.voice_profiles, 0);
+    assert!(copy.finish_profile(&ticket, b"late").is_err());
+    Ok(())
+}
+
+#[test]
+fn deletion_removes_profile_without_revoking_library_consent() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let job = diarize(&mut v, dir.path(), "rec")?;
+    let id = v.record_consent(&event("p", Decision::Allow))?;
+    let old = v.preview("demo", "rec")?;
+    let ticket = v.begin_profile("demo", "p", &id, &job, &turn(), "v1")?;
+    v.finish_profile(&ticket, b"fixture")?;
+    assert!(v.delete("demo", "rec", &old.confirmation).is_err());
+    let preview = v.preview("demo", "rec")?;
+    assert_eq!(preview.voice_profiles, 1);
+    v.delete("demo", "rec", &preview.confirmation)?;
+    assert_eq!(
+        v.0.query_row("SELECT count(*) FROM voice_profiles", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    assert_eq!(v.consent_status("demo", "p")?["allowed"], true);
+    Ok(())
+}

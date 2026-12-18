@@ -6,6 +6,7 @@ use std::path::Path;
 use zeroize::Zeroizing;
 pub mod dispatch;
 mod listening;
+pub mod people;
 mod retention;
 pub use retention::{Impact, Retention};
 
