@@ -46,6 +46,47 @@ fn claim(v: &mut Vault, path: &Path) -> Result<(String, String)> {
 }
 
 #[test]
+fn timed_finals_are_ordered_bounded_and_idempotent() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut vault = fixture(dir.path())?;
+    let id = vault.enqueue(&job())?;
+    let (_, token) = claim(&mut vault, &dir.path().join("grant"))?;
+    let timed = |revision, spans: &[(u64, u64)]| Submission {
+        output: Output::Timed {
+            text: "안녕 hello".into(),
+            revision,
+            words: spans
+                .iter()
+                .map(|&(start, end)| Word {
+                    start,
+                    end,
+                    text: "word".into(),
+                })
+                .collect(),
+        },
+        ..output()
+    };
+    for invalid in [
+        timed(0, &[]),
+        timed(2, &[(0, 1)]),
+        timed(2, &[(1, 4)]),
+        timed(2, &[(2, 2)]),
+        timed(2, &[(2, 3), (1, 2)]),
+    ] {
+        assert!(vault.complete(&id, &token, &invalid).is_err());
+    }
+    let valid = timed(3, &[(1, 2), (2, 3)]);
+    vault.complete(&id, &token, &valid)?;
+    vault.complete(&id, &token, &valid)?;
+    assert!(vault.complete(&id, &token, &timed(4, &[(1, 3)])).is_err());
+    let count: i64 = vault
+        .0
+        .query_row("SELECT COUNT(*) FROM result_index", [], |r| r.get(0))?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+#[test]
 fn retries_across_restart_and_rejects_bad_results() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();

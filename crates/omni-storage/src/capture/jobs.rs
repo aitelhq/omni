@@ -41,11 +41,30 @@ pub struct Job {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Word {
+    pub start: u64,
+    pub end: u64,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Output {
-    Transcript { text: String },
-    Speaker { label: String },
-    Checksum { sha256: String },
+    Transcript {
+        text: String,
+    },
+    Timed {
+        text: String,
+        words: Vec<Word>,
+        revision: u32,
+    },
+    Speaker {
+        label: String,
+    },
+    Checksum {
+        sha256: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -75,6 +94,25 @@ fn validate(j: &Job, r: &Submission) -> Result<()> {
     }
     match (&r.output, j.operation) {
         (Output::Transcript { text }, Operation::Transcribe) if !text.trim().is_empty() => Ok(()),
+        (
+            Output::Timed {
+                text,
+                words,
+                revision,
+            },
+            Operation::Transcribe,
+        ) if *revision > 0
+            && r.start == j.start
+            && r.end == j.end
+            && (text.is_empty() || !text.trim().is_empty())
+            && (!text.is_empty() || words.is_empty())
+            && words.iter().all(|w| {
+                w.start >= r.start && w.start < w.end && w.end <= r.end && !w.text.trim().is_empty()
+            })
+            && words.windows(2).all(|pair| pair[0].start <= pair[1].start) =>
+        {
+            Ok(())
+        }
         (Output::Speaker { label }, Operation::Diarize)
             if !label.trim().is_empty() && label.len() <= 128 =>
         {
@@ -331,7 +369,7 @@ impl Vault {
                 "INSERT INTO artifacts(id,job,class,content) VALUES(?,?,?,?)",
                 params![id, id, class, content],
             )?;
-            if let Output::Transcript { text } = &r.output {
+            if let Output::Transcript { text } | Output::Timed { text, .. } = &r.output {
                 tx.execute("INSERT INTO result_index VALUES(?,?)", params![id, text])?;
             }
             tx.execute("UPDATE jobs SET state='done' WHERE id=?", [id])?;
