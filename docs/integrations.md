@@ -20,3 +20,17 @@ recordings, source permits reading a transcript interval, and export
 permits copying audio. A delegated token cannot create new grants or use
 the interactive timeline. Audit records contain a random grant ID, event
 and time. They omit tokens, queries, filenames and archive content.
+
+## Archive API v1
+
+Send the integration bearer to the local timeline listener. The
+[OpenAPI document](archive.openapi.json) describes the four JSON POST
+requests, response schemas, redacted examples and error statuses.
+Use the `next` cursor as `after` when listing recordings. Search returns
+up to 100 matches. A source lookup requires the recording and active
+job ID together. Export uses the timeline's PCM format and range limits.
+
+To exercise the client fixture, set the home and external key for a
+disposable demo vault containing a final “Omni” transcript and reader
+`alex`. Run `python3 deploy/test_archive.py /private/alex.key` after
+building the debug CLI. The fixture starts its own loopback listener.

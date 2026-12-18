@@ -1,0 +1,430 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Omni local archive",
+    "version": "1.0.0"
+  },
+  "security": [
+    {
+      "grant": []
+    }
+  ],
+  "paths": {
+    "/v1/archive/recordings": {
+      "post": {
+        "operationId": "recordings",
+        "summary": "Requires metadata scope",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Page"
+              },
+              "example": {
+                "limit": 10
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recordings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing bearer"
+          },
+          "404": {
+            "description": "Denied, unavailable, expired or invalid parameters"
+          },
+          "400": {
+            "description": "Malformed JSON"
+          },
+          "415": {
+            "description": "JSON body required"
+          }
+        }
+      }
+    },
+    "/v1/archive/search": {
+      "post": {
+        "operationId": "search",
+        "summary": "Requires search scope",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Search"
+              },
+              "example": {
+                "query": "example"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Results"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing bearer"
+          },
+          "404": {
+            "description": "Denied, unavailable, expired or invalid parameters"
+          },
+          "400": {
+            "description": "Malformed JSON"
+          },
+          "415": {
+            "description": "JSON body required"
+          }
+        }
+      }
+    },
+    "/v1/archive/source": {
+      "post": {
+        "operationId": "source",
+        "summary": "Requires source scope",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Lookup"
+              },
+              "example": {
+                "recording": "redacted",
+                "job": "example"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Source"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing bearer"
+          },
+          "404": {
+            "description": "Denied, unavailable, expired or invalid parameters"
+          },
+          "400": {
+            "description": "Malformed JSON"
+          },
+          "415": {
+            "description": "JSON body required"
+          }
+        }
+      }
+    },
+    "/v1/archive/export": {
+      "post": {
+        "operationId": "export",
+        "summary": "Requires export scope",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Export"
+              },
+              "example": {
+                "recording": "redacted",
+                "start": 0,
+                "end": 16000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Interleaved signed 16-bit little-endian PCM",
+            "headers": {
+              "x-rate": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "x-channels": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "401": {
+            "description": "Missing bearer"
+          },
+          "404": {
+            "description": "Denied, unavailable, expired or invalid parameters"
+          },
+          "400": {
+            "description": "Malformed JSON"
+          },
+          "415": {
+            "description": "JSON body required"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "grant": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Cursor": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recording": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created",
+          "recording"
+        ]
+      },
+      "Page": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": []
+      },
+      "Recording": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recording": {
+            "type": "string"
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "audio_available": {
+            "type": "boolean"
+          },
+          "end": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "recording",
+          "created",
+          "audio_available",
+          "end"
+        ]
+      },
+      "Recordings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Recording"
+            }
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ]
+      },
+      "Search": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string"
+          },
+          "recording": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "Results": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "recording": {
+              "type": "string"
+            },
+            "job": {
+              "type": "string"
+            },
+            "start": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "text": {
+              "type": "string"
+            },
+            "speakers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "recording",
+            "job",
+            "start",
+            "end",
+            "text",
+            "speakers"
+          ]
+        },
+        "maxItems": 100
+      },
+      "Source": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recording": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recording",
+          "job",
+          "start",
+          "end",
+          "text"
+        ]
+      },
+      "Lookup": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recording": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recording",
+          "job"
+        ]
+      },
+      "Export": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recording": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "recording",
+          "start",
+          "end"
+        ]
+      }
+    }
+  }
+}
