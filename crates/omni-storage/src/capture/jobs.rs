@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use zeroize::Zeroizing;
 pub mod dispatch;
+mod listening;
 mod retention;
 pub use retention::{Impact, Retention};
 
@@ -352,14 +353,14 @@ impl Vault {
         let f = format(&tx, &stream)?;
         let selection = request.map(|r| r.select(&job, &f)).transpose()?;
         let token = random()?;
-        let expires: i64 = tx.query_row(
+        let (expires, attempt): (i64, u64) = tx.query_row(
             "UPDATE jobs SET state='leased',lease_hash=?,expires=unixepoch()+?,attempts=attempts+1
-            WHERE id=? RETURNING expires",
+            WHERE id=? RETURNING expires,attempts",
             params![fingerprint(&token).0, ttl, id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let mut grant = serde_json::json!({"id":id,"job":job,
-            "expires":expires,"sample_rate_hz":f.sample_rate_hz,"channels":f.channels,"encoding":f.encoding});
+            "expires":expires,"attempt":attempt,"sample_rate_hz":f.sample_rate_hz,"channels":f.channels,"encoding":f.encoding});
         if let Some(selected) = &selection {
             grant["dispatch"] = serde_json::to_value(selected)?;
         }

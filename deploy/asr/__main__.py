@@ -101,6 +101,7 @@ def run(args, grant):
                     version=1,
                     schema="transcript.v1",
                     job_id=grant["id"],
+                    attempt=grant.get("attempt", 1),
                     sample_rate_hz=rate,
                 ),
                 ensure_ascii=False,

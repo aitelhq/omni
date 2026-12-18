@@ -391,3 +391,29 @@ fn expire_independent_classes_without_resurrection() -> Result<()> {
     assert!(!impact.playback_available);
     Ok(())
 }
+
+#[test]
+fn listening_tracks_attempts_holes_and_retention_without_secrets() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut v = fixture(tmp.path())?;
+    let id = v.enqueue(&job())?;
+    let (_, token) = claim(&mut v, &tmp.path().join("live"))?;
+    let first = v.listening("demo", "rec")?;
+    assert_eq!(first["committed"], serde_json::json!([[0, 4]]));
+    assert_eq!(first["jobs"][0]["attempt"], 1);
+    assert!(!first.to_string().contains(&token));
+    assert!(!first.to_string().contains("lease_hash"));
+    assert!(v.listening("other", "rec").is_err());
+    v.0.execute("UPDATE jobs SET expires=1", [])?;
+    assert_eq!(v.listening("demo", "rec")?["jobs"][0]["state"], "expired");
+    let (_, new) = claim(&mut v, &tmp.path().join("retry"))?;
+    v.complete(&id, &new, &output())?;
+    v.0.execute("INSERT INTO chunks VALUES('stream',3,9,10,x'0000')", [])?;
+    let view = v.listening("demo", "rec")?;
+    assert_eq!(view["committed"], serde_json::json!([[0, 4], [9, 10]]));
+    assert_eq!(view["jobs"][0]["attempt"], 2);
+    assert_eq!(view["jobs"][0]["result"]["output"]["text"], "hello");
+    v.0.execute("UPDATE lifetimes SET text_until=1", [])?;
+    assert!(v.listening("demo", "rec").is_err());
+    Ok(())
+}

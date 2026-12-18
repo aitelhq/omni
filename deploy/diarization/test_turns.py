@@ -105,6 +105,7 @@ class Diarization(unittest.TestCase):
         from .__main__ import SHA
 
         grant = dict(
+            id="a" * 64,
             job=dict(
                 start=0,
                 end=2560,
@@ -139,6 +140,6 @@ class Diarization(unittest.TestCase):
             digest.return_value.hexdigest.return_value = SHA
             session.return_value.__enter__.return_value.return_value = [(0, 0.16, 1)]
             with self.assertRaises(RuntimeError):
-                run(MagicMock(), [grant])
+                run(MagicMock(generation=None), [grant])
             session.return_value.__exit__.assert_called_once()
             self.assertFalse(json.loads(output.getvalue())["final"])

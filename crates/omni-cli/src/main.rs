@@ -16,6 +16,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print a private recording snapshot for local reconciliation
+    Listening {
+        #[arg(long)]
+        library: String,
+        recording: String,
+    },
     /// Queue a JSON source-range request and print its job ID
     Enqueue { manifest: PathBuf },
     /// Match an exact queued job to a local adapter manifest before leasing
@@ -104,6 +110,10 @@ async fn main() -> Result<()> {
         return Err("Empty data directory".into());
     }
     match cli.command {
+        Command::Listening { library, recording } => {
+            let snapshot = omni_server::vault(&home)?.listening(&library, &recording)?;
+            println!("{}", serde_json::to_string(&snapshot)?);
+        }
         Command::Enqueue { manifest } => {
             let job = serde_json::from_reader(std::fs::File::open(manifest)?)?;
             println!("{}", omni_server::vault(&home)?.enqueue(&job)?);
