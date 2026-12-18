@@ -154,6 +154,20 @@ async fn summary(
 struct Question {
     query: String,
 }
+async fn ask(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Json(q): Json<Question>,
+) -> Reply<Json<omni_storage::capture::jobs::memory::Answer>> {
+    let token = bearer(&h)?;
+    run(home, move |v| {
+        let hits = v.retrieve(&token, &q.query, super::semantic::encode)?;
+        Ok(Json(omni_storage::capture::jobs::memory::answer(
+            &q.query, hits,
+        )))
+    })
+    .await
+}
 async fn retrieve(
     State(home): State<PathBuf>,
     h: HeaderMap,
@@ -208,6 +222,7 @@ pub async fn serve(home: PathBuf) -> Result<()> {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/recordings/{id}/summary", post(summary))
+        .route("/api/ask", post(ask))
         .route("/api/retrieve", post(retrieve))
         .route("/api/search", post(search))
         .route("/api/recordings", post(list))

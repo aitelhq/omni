@@ -220,3 +220,23 @@ small {
     padding: 0;
   }
 }
+#memory {
+  background: white;
+  padding: 22px;
+  border: 1px solid #dce5e1;
+  border-radius: 18px;
+  margin-top: 20px;
+}
+#question {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#query {
+  flex: 1 1 220px;
+}
+#evidence button {
+  width: 100%;
+  text-align: left;
+  margin-top: 8px;
+}

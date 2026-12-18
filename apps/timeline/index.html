@@ -73,6 +73,21 @@
             <div role="region" aria-label="Transcript" id="transcript"></div>
           </article>
         </div>
+        <section id="memory" aria-label="Local memory">
+          <h2>Local memory</h2>
+          <form id="question">
+            <input
+              id="query"
+              placeholder="Ask about your recordings"
+              aria-label="Question"
+              required
+              maxlength="512"
+            /><button>Ask</button
+            ><button id="summary" type="button">Summarize recording</button>
+          </form>
+          <p role="status" id="answer"></p>
+          <div id="evidence"></div>
+        </section>
       </section>
     </main>
   </body>

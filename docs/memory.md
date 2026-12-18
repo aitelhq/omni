@@ -43,3 +43,17 @@ The included three-passage synthetic check returned top-1 hits for 3/3
 Korean, 3/3 English, 3/3 Korean-to-English and 3/3 English-to-Korean
 queries on the development Mac. This small check cannot establish
 accuracy on real conversations.
+
+## Ask and inspect sources
+
+In the timeline, choose **Summarize recording** or enter a question under
+**Local memory**. POST `{"query":"Where is the meeting?"}` to `/api/ask`
+for the same extractive answer. Each button opens the corresponding source
+range. The client rechecks citations against active revisions.
+
+The answer policy keeps statements with cosine similarity of at least
+0.78 and matching content terms, and excludes questions. It shows up to
+five distinct excerpts side by side, including competing accounts. No
+excerpt means insufficient evidence. The score floor is a heuristic.
+Lexical checks can reject cross-language evidence, miss negation or admit
+irrelevant passages. Inspect the original recording before relying on a claim.
