@@ -14,6 +14,8 @@ pub struct VoiceGroups {
     pub threshold: f64,
     pub suggested: Vec<Suggestion>,
     pub unlinked: Vec<String>,
+    pub confirmed: Vec<Vec<String>>,
+    pub needs_review: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -61,9 +63,9 @@ fn normalize(bytes: &[u8]) -> Result<Zeroizing<Vec<f64>>> {
 
 fn load(c: &Connection, library: &str) -> Result<Vec<Profile>> {
     let mut stmt = c.prepare(
-        "SELECT p.id,p.stream,p.grant_id,p.speaker,p.embedding FROM eligible_profiles p
-         JOIN sessions s ON s.id=p.stream JOIN devices d ON d.id=s.device
-         WHERE p.library=?1 AND d.library=?1 AND p.model=?2 AND p.embedding IS NOT NULL
+        "SELECT p.id,p.stream,p.grant_id,p.speaker,v.embedding FROM attributed_voices p
+         JOIN voice_profiles v ON v.id=p.id
+         WHERE p.library=?1 AND p.model=?2 AND p.decision IS NULL AND NOT p.needs_review
          ORDER BY p.id",
     )?;
     let mut rows = stmt.query(params![library, MODEL])?;
@@ -85,9 +87,8 @@ fn load(c: &Connection, library: &str) -> Result<Vec<Profile>> {
 // Membership changes invalidate this pass.
 fn still_eligible(c: &Connection, library: &str, profiles: &[Profile]) -> Result<()> {
     let mut stmt = c.prepare(
-        "SELECT p.id FROM eligible_profiles p
-         JOIN sessions s ON s.id=p.stream JOIN devices d ON d.id=s.device
-         WHERE p.library=?1 AND d.library=?1 AND p.model=?2 AND p.embedding IS NOT NULL
+        "SELECT p.id FROM attributed_voices p
+         WHERE p.library=?1 AND p.model=?2 AND p.decision IS NULL AND NOT p.needs_review
          ORDER BY p.id",
     )?;
     let mut rows = stmt.query(params![library, MODEL])?;
@@ -188,6 +189,8 @@ fn group(
         threshold,
         suggested,
         unlinked,
+        confirmed: Vec::new(),
+        needs_review: Vec::new(),
     })
 }
 
@@ -204,9 +207,26 @@ pub(super) fn review_candidates(
 impl Vault {
     pub fn voice_groups(&self, library: &str) -> Result<VoiceGroups> {
         let profiles = load(&self.0, library)?;
-        group(&profiles, THRESHOLD, || {
+        let mut result = group(&profiles, THRESHOLD, || {
             still_eligible(&self.0, library, &profiles)
-        })
+        })?;
+        // Rebuild from live members on every pass. No stale centroid can outlive a source.
+        let mut confirmed = BTreeMap::<String, Vec<String>>::new();
+        let mut q = self.0.prepare(
+            "SELECT id,decision FROM attributed_voices
+            WHERE library=? AND model=? AND (decision IS NOT NULL OR needs_review) ORDER BY id",
+        )?;
+        let mut rows = q.query(params![library, MODEL])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get(0)?;
+            if let Some(key) = row.get::<_, Option<String>>(1)? {
+                confirmed.entry(key).or_default().push(id);
+            } else {
+                result.needs_review.push(id);
+            }
+        }
+        result.confirmed = confirmed.into_values().collect();
+        Ok(result)
     }
 }
 

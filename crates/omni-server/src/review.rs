@@ -8,7 +8,10 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use omni_storage::capture::{Vault, jobs::people::review::Confirmation};
+use omni_storage::capture::{
+    Vault,
+    jobs::people::review::{Confirmation, Correction},
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
@@ -83,6 +86,26 @@ async fn confirm(State(s): State<Local>, Json(body): Json<Confirmation>) -> impl
         return Err(StatusCode::CONFLICT);
     }
     access(s, move |v, lib| v.confirm_voice(lib, body))
+        .await
+        .map(|_| StatusCode::NO_CONTENT)
+}
+
+async fn correct(State(s): State<Local>, Json(edit): Json<Correction>) -> impl IntoResponse {
+    let visible = s.visible.lock().is_ok_and(|ids| {
+        let seen = |group: &omni_storage::capture::jobs::people::review::Selection| {
+            group.profiles.iter().all(|id| ids.contains(id))
+        };
+        match &edit {
+            Correction::Move { source, target, .. } | Correction::Merge { source, target } => {
+                seen(source) && seen(target)
+            }
+            Correction::Split { source, .. } => seen(source),
+        }
+    });
+    if !visible {
+        return Err(StatusCode::CONFLICT);
+    }
+    access(s, move |v, lib| v.correct_voice(lib, edit))
         .await
         .map(|_| StatusCode::NO_CONTENT)
 }
@@ -179,6 +202,7 @@ pub async fn serve(home: PathBuf, library: String) -> Result<()> {
         )
         .route("/api/groups", get(list))
         .route("/api/confirm", post(confirm))
+        .route("/api/correct", post(correct))
         .route("/api/clip/{id}", get(clip))
         .route("/api/peaks/{id}", get(peaks))
         .layer(middleware::from_fn_with_state(session.clone(), protect))

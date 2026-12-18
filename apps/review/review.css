@@ -457,3 +457,94 @@ form p {
     flex: none;
   }
 }
+.edit {
+  margin-left: auto;
+  white-space: nowrap;
+  flex: none;
+}
+.editbar,
+.warning {
+  padding: 18px 32px;
+  border-bottom: 1px solid var(--line);
+}
+.warning {
+  background: #fffaee;
+  color: #765117;
+}
+.modes {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.modes button {
+  border-radius: 8px;
+  color: var(--muted);
+  padding: 10px 12px;
+  background: #f3f6f4;
+}
+.modes [aria-pressed="true"] {
+  background: var(--green);
+  color: white;
+}
+.editbar p {
+  font-size: 14px;
+}
+.meta label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  min-width: 0;
+  font-size: 14px;
+}
+.meta input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  cursor: pointer;
+  accent-color: var(--green);
+  margin: 0;
+}
+article:has(input:checked) .meta strong {
+  color: var(--green);
+  font-weight: 650;
+}
+select {
+  border: 1px solid #cfdad6;
+  border-radius: 9px;
+  background: white;
+  padding: 11px;
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+}
+form p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .editbar,
+  .warning {
+    padding: 16px 20px;
+  }
+  .modes button {
+    font-size: 12px;
+    padding: 9px;
+  }
+  .identity {
+    flex-wrap: wrap;
+  }
+  .identity > div {
+    flex: 1;
+  }
+  .edit {
+    font-size: 13px;
+  }
+  .meta {
+    gap: 6px;
+  }
+  .meta label {
+    font-size: 12px;
+  }
+}

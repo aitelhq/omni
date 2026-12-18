@@ -510,7 +510,7 @@ fn review_confirms_exact_clips_across_recordings_and_survives_restart() -> Resul
     assert!(v.review_voices("demo")?.is_empty());
     assert!(ids.iter().all(|id| v.review_audio("demo", id).is_err()));
     assert_eq!(
-        v.0.query_row("SELECT COUNT(*) FROM voice_names", [], |r| r
+        v.0.query_row("SELECT COUNT(*) FROM voice_edits", [], |r| r
             .get::<_, usize>(0))?,
         0
     );
@@ -537,5 +537,192 @@ fn expired_sources_block_playback_and_stale_confirmation_before_sweep() -> Resul
             .is_err()
         );
     }
+    Ok(())
+}
+
+use people::review::{Correction, ReviewGroup, Selection};
+
+fn select(g: &ReviewGroup) -> Selection {
+    Selection {
+        decision: g.decision.clone(),
+        profiles: g.clips.iter().map(|c| c.id.clone()).collect(),
+    }
+}
+
+#[test]
+fn corrections_are_atomic_and_scoped_to_exact_clips() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut v, ids) = review_fixture(dir.path())?;
+    v.confirm_voice(
+        "demo",
+        people::review::Confirmation {
+            profiles: ids,
+            name: "Alex".into(),
+        },
+    )?;
+    // Independent speech in the same recording and slot.
+    v.0.execute_batch("INSERT INTO voice_profiles(id,grant_id,job,speaker,first_sample,end_sample,model,embedding)
+        SELECT 'other',p.grant_id,p.job,p.speaker,150000,174000,p.model,p.embedding FROM voice_profiles p
+        JOIN jobs j ON j.id=p.job WHERE j.stream='stream'")?;
+    v.confirm_voice(
+        "demo",
+        people::review::Confirmation {
+            profiles: vec!["other".into()],
+            name: "Kim".into(),
+        },
+    )?;
+    let groups = v.review_voices("demo")?;
+    let alex = groups.iter().find(|g| g.clips.len() == 2).unwrap();
+    let kim = groups.iter().find(|g| g.clips.len() == 1).unwrap();
+    let id = alex
+        .clips
+        .iter()
+        .find(|c| c.recording == "rec2")
+        .unwrap()
+        .id
+        .clone();
+    let mv = |clip: String| Correction::Move {
+        source: select(alex),
+        target: select(kim),
+        clip,
+    };
+    assert!(v.correct_voice("other", mv(id.clone())).is_err());
+    assert!(v.correct_voice("demo", mv("other".into())).is_err());
+    v.correct_voice("demo", mv(id.clone()))?;
+    assert!(v.correct_voice("demo", mv(id.clone())).is_err());
+    let names = v.listening("demo", "rec")?;
+    assert_eq!(names["voice_names"][0]["name"], "Alex");
+    assert_eq!(names["voice_names"][1]["name"], "Kim");
+    assert_eq!(
+        v.listening("demo", "rec2")?["voice_names"][0]["name"],
+        "Kim"
+    );
+    let groups = v.review_voices("demo")?;
+    let pair = groups.iter().find(|g| g.clips.len() == 2).unwrap();
+    let split = |clips| Correction::Split {
+        source: select(pair),
+        clips,
+        name: "Lee".into(),
+    };
+    for invalid in [vec![], vec![id.clone(), id.clone()], select(pair).profiles] {
+        assert!(v.correct_voice("demo", split(invalid)).is_err());
+    }
+    v.correct_voice("demo", split(vec![id.clone()]))?;
+    let groups = v.review_voices("demo")?;
+    assert_eq!(groups.len(), 3);
+    let lee = groups
+        .iter()
+        .find(|g| g.name.as_deref() == Some("Lee"))
+        .unwrap();
+    v.correct_voice(
+        "demo",
+        Correction::Merge {
+            source: select(groups.iter().find(|g| g.name == alex.name).unwrap()),
+            target: select(lee),
+        },
+    )?;
+    assert_eq!(v.listening("demo", "rec")?["voice_names"][0]["name"], "Lee");
+    let preview = v.preview("demo", "rec")?;
+    v.delete("demo", "rec", &preview.confirmation)?;
+    assert_eq!(v.voice_groups("demo")?.confirmed, vec![vec![id]]);
+    assert_eq!(v.review_voices("demo")?[0].name.as_deref(), Some("Lee"));
+    assert_eq!(
+        v.0.query_row("SELECT count(*) FROM voice_edits", [], |r| r
+            .get::<_, usize>(0))?,
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn rerun_remaps_slots_once_and_quarantines_shifted_spans() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut v, mut req) = voice_fixture(dir.path())?;
+    let old = v.extract_voice(&req, |_, _, _| Ok(unit_vector()))?.id;
+    v.confirm_voice(
+        "demo",
+        people::review::Confirmation {
+            profiles: vec![old.clone()],
+            name: "Lee".into(),
+        },
+    )?;
+    req.job = v.enqueue(&Job {
+        start: 0,
+        end: 192000,
+        operation: Operation::Diarize,
+        model: "replay@2".into(),
+        ..job()
+    })?;
+    let path = dir.path().join("replay");
+    v.lease("demo", Operation::Diarize, 120, &path)?;
+    let raw: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+    v.complete(
+        &req.job,
+        raw["token"].as_str().unwrap(),
+        &Submission {
+            start: 0,
+            end: 192000,
+            output: Output::Turns {
+                turns: vec![Turn {
+                    speaker: 3,
+                    start: 0,
+                    end: 192000,
+                }],
+            },
+            ..output()
+        },
+    )?;
+    req.turn.speaker = 3;
+    let current = v.extract_voice(&req, |_, _, _| Ok(unit_vector()))?.id;
+    assert!(v.review_audio("demo", &old).is_err());
+    req.turn.start += 200;
+    req.turn.end += 200;
+    let shifted = v.extract_voice(&req, |_, _, _| Ok(unit_vector()))?.id;
+    let result = v.voice_groups("demo")?;
+    assert_eq!(result.confirmed, vec![vec![current]]);
+    assert_eq!(result.needs_review, [shifted]);
+    assert!(result.unlinked.is_empty() && result.suggested.is_empty());
+    let pending = v.review_voices("demo")?.remove(0);
+    assert!(pending.needs_review && pending.name.is_none());
+    let names = v.listening("demo", "rec")?;
+    let rows = names["voice_names"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["speaker"], 3);
+    assert_eq!(rows[0]["name"], "Lee");
+    Ok(())
+}
+
+#[test]
+fn legacy_names_migrate_once_and_conflicting_edits_require_review() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let (v, _) = review_fixture(root)?;
+    v.0.execute_batch("CREATE TABLE voice_names(profile TEXT PRIMARY KEY,decision TEXT,name TEXT,confirmed_at INTEGER);
+        INSERT INTO voice_names SELECT id,'original','Lee',123 FROM voice_profiles;")?;
+    drop(v);
+    let open = || Vault::open(&root.join("capture.db"), &root.join("key"));
+    let v = open()?;
+    assert!(!v.0.table_exists(None, "voice_names")?);
+    assert_eq!(v.voice_groups("demo")?.confirmed[0].len(), 2);
+    v.0.execute_batch(
+        "INSERT INTO voice_edits SELECT stream,grant_id,first_sample,end_sample,'second','Kim',124
+        FROM voice_edits WHERE stream='stream'",
+    )?;
+    drop(v);
+    let mut v = open()?;
+    let mut groups = v.review_voices("demo")?;
+    let pending = groups.remove(0);
+    assert!(pending.needs_review && pending.name.is_none());
+    assert_eq!(groups[0].clips.len(), 1);
+    v.correct_voice(
+        "demo",
+        Correction::Move {
+            source: select(&pending),
+            target: select(&groups[0]),
+            clip: pending.clips[0].id.clone(),
+        },
+    )?;
+    assert_eq!(v.voice_groups("demo")?.confirmed[0].len(), 2);
+    assert!(v.voice_groups("demo")?.needs_review.is_empty());
     Ok(())
 }

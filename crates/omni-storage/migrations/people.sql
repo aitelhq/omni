@@ -46,22 +46,51 @@ CREATE VIEW IF NOT EXISTS eligible_profiles AS
         (l.audio_removed=0 AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
          AND (l.text_until IS NULL OR l.text_until>unixepoch())));
 
--- A decision covers only the exact set reviewed, independent of future suggestions.
-CREATE TABLE IF NOT EXISTS voice_names (
-    profile TEXT PRIMARY KEY REFERENCES voice_profiles(id) ON DELETE CASCADE,
+-- Keep human attribution independent of job IDs, local slot numbers and model outputs.
+CREATE TABLE IF NOT EXISTS voice_edits (
+    stream TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    grant_id TEXT NOT NULL REFERENCES voice_grants(id) ON DELETE CASCADE,
+    first_sample INTEGER NOT NULL,
+    end_sample INTEGER NOT NULL,
     decision TEXT NOT NULL,
     name TEXT NOT NULL,
-    confirmed_at INTEGER NOT NULL DEFAULT (unixepoch())
+    confirmed_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY(stream, grant_id, first_sample, end_sample, decision)
 ) STRICT;
-CREATE VIEW IF NOT EXISTS reviewable_voices AS
-    SELECT p.id,p.library,p.stream,p.job,p.speaker,p.first_sample,p.end_sample,
-           p.model,s.recording,s.format,n.decision,n.name
+CREATE INDEX IF NOT EXISTS edits_grant ON voice_edits(grant_id);
+CREATE INDEX IF NOT EXISTS edits_span ON voice_edits(stream,first_sample,end_sample);
+
+-- A replay can renumber slots. Resolve each exact span only once per vector version.
+CREATE VIEW IF NOT EXISTS attributed_voices AS
+WITH ranked AS (
+    SELECT p.id,p.library,p.stream,p.grant_id,p.job,p.speaker,p.first_sample,p.end_sample,
+           p.model,s.recording,s.format,
+           row_number() OVER (
+               PARTITION BY p.library,p.model,p.stream,p.grant_id,p.first_sample,p.end_sample
+               ORDER BY j.rowid DESC,p.id DESC
+           ) AS priority
     FROM eligible_profiles p
     JOIN sessions s ON s.id=p.stream
     JOIN devices d ON d.id=s.device AND d.library=p.library
+    JOIN jobs j ON j.id=p.job
+    WHERE p.embedding IS NOT NULL
+), resolved AS (
+    SELECT stream,grant_id,first_sample,end_sample,min(decision) AS decision,min(name) AS name
+    FROM voice_edits GROUP BY stream,grant_id,first_sample,end_sample
+    HAVING count(*)=1
+)
+SELECT r.*,e.decision,e.name,
+       e.decision IS NULL AND EXISTS (
+          SELECT 1 FROM voice_edits x WHERE x.stream=r.stream
+          AND x.first_sample<r.end_sample AND x.end_sample>r.first_sample
+       ) AS needs_review
+FROM ranked r LEFT JOIN resolved e USING(stream,grant_id,first_sample,end_sample)
+WHERE r.priority=1;
+
+CREATE VIEW IF NOT EXISTS playable_voices AS
+    SELECT p.* FROM attributed_voices p
     JOIN lifetimes l ON l.stream=p.stream
     JOIN artifacts a ON a.job=p.job AND a.id=p.job AND a.class='text'
-    LEFT JOIN voice_names n ON n.profile=p.id
-    WHERE p.embedding IS NOT NULL AND l.audio_removed=0
+    WHERE l.audio_removed=0
       AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
       AND (l.text_until IS NULL OR l.text_until>unixepoch());

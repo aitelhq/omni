@@ -2,7 +2,7 @@
 
 Use this operator interface on the vault host. It requires a configured
 `OMNI_KEY_FILE`, [participant consent](consent.md) and existing
-[embeddings](embeddings.md) from at least two recordings. The command
+[embeddings](embeddings.md) from eligible recordings. Automatic suggestions require at least two recordings. The command
 does not record audio or load an inference model.
 
 ```sh
@@ -29,15 +29,39 @@ Sessions end after one hour.
    require another review. If uncertain, leave the group unconfirmed.
 4. Check **Confirmed**. On the operator host, `omni listening --library demo
    RECORDING_ID` includes the name in `voice_names` alongside the original
-   job, speaker slot and half-open frame range. The same decision applies
-   to every listed source, including earlier recordings. It does not
-   label unrelated speech, future recordings or later model revisions.
+   job, speaker slot and half-open frame range.
 
-Names are stored separately from inference results in the encrypted vault.
-The review list excludes confirmed spans from new proposals and applies
-the [grouping rule](voice-groups.md) to remaining playable spans.
-A confirmed group can retain a single eligible clip. Editing, splitting
-and merging decisions are tracked in [#23](https://github.com/aitelhq/omni/issues/23).
+## Correct a group
+
+Select a suggested or confirmed group and choose **Edit group**. Listen
+before saving. The available actions depend on the number of clips and
+whether another confirmed group exists.
+
+- **Move clip** assigns one selected clip to a confirmed speaker.
+- **Split group** creates a new named group from the checked clips.
+  Leave at least one clip in the source group.
+- **Merge group** assigns every listed clip to another confirmed speaker.
+  Review the destination and clip count before saving.
+
+Only listed clips change. Hidden clips, other speech from the same speaker
+slot and future recordings keep their own attribution. The server checks
+both groups again in one transaction. Refresh and review again if either
+group changed. A single remaining anonymous clip appears as **Unlinked**.
+
+## Reprocessing and deletion
+
+Back up the vault before upgrading. On first open, Omni imports existing
+names into a separate encrypted table keyed by stream, consent grant and
+exact sample range. A new job can change speaker numbers. For identical
+ranges under the same grant, only the newest job contributes to the group
+per embedding version. Under **Suggested**, **Needs review** marks
+overlapping spans without an exact decision and conflicting imported
+decisions. These clips stay unnamed and outside automatic matching until
+you confirm a name or move the clip.
+
+Omni rebuilds each group from its eligible members on every read. Removing
+a recording drops its decisions and embeddings. Other members keep their
+names, even if only one remains. No aggregate voiceprint is stored.
 
 ## Access and retention
 
@@ -52,7 +76,7 @@ and playback request checks the session list and current eligibility in the
 vault. Only the stored span can be requested. Audio, text or profile expiry
 hides affected clips and blocks new reads even before a sweep. Expiring
 audio alone can leave the name on a separately retained listening timeline.
-Consent withdrawal and profile deletion cascade to the affected name rows.
+Withdrawal removes affected decisions. Profile expiry hides them immediately and the retention sweep purges them. Restoring a backup resets grants and removes associated decisions.
 A browser can finish playing bytes already delivered. Close the page when
 finished and do not share session links or screen captures of private data.
 

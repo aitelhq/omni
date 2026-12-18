@@ -8,7 +8,9 @@ The operator still verifies participation and source attribution during extracti
 The private JSON response uses schema `voice-groups.v1`. Each entry in
 `suggested` contains opaque profile IDs, a distinct recording count and
 the lowest cross-recording cosine similarity. `unlinked` lists remaining
-eligible IDs. A similarity score is not a probability. Treat each suggestion
+eligible unmatched IDs. `confirmed` contains one list of live IDs per human
+decision. `needs_review` contains ambiguous IDs. Both sets are excluded
+from automatic suggestions. A similarity score is not a probability. Treat each suggestion
 as a candidate for [human review](voice-review.md). Never use it for authentication.
 
 ## Decision rule
