@@ -1,6 +1,7 @@
 //! Optional TLS ingest and local process lifecycle. Administrative control stays on the filesystem.
 #![forbid(unsafe_code)]
 mod ingest;
+pub mod review;
 use axum::{Router, routing::get};
 use omni_storage::capture::Vault;
 use serde::{Deserialize, Serialize};

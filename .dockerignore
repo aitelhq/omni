@@ -13,3 +13,8 @@
 !deploy/voice/
 !deploy/voice/worker.py
 !deploy/voice/requirements.txt
+!apps/
+!apps/review/
+!apps/review/index.html
+!apps/review/review.js
+!apps/review/review.css

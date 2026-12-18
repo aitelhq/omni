@@ -45,3 +45,23 @@ CREATE VIEW IF NOT EXISTS eligible_profiles AS
       AND (p.embedding IS NOT NULL OR
         (l.audio_removed=0 AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
          AND (l.text_until IS NULL OR l.text_until>unixepoch())));
+
+-- A decision covers only the exact set reviewed, independent of future suggestions.
+CREATE TABLE IF NOT EXISTS voice_names (
+    profile TEXT PRIMARY KEY REFERENCES voice_profiles(id) ON DELETE CASCADE,
+    decision TEXT NOT NULL,
+    name TEXT NOT NULL,
+    confirmed_at INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+CREATE VIEW IF NOT EXISTS reviewable_voices AS
+    SELECT p.id,p.library,p.stream,p.job,p.speaker,p.first_sample,p.end_sample,
+           p.model,s.recording,s.format,n.decision,n.name
+    FROM eligible_profiles p
+    JOIN sessions s ON s.id=p.stream
+    JOIN devices d ON d.id=s.device AND d.library=p.library
+    JOIN lifetimes l ON l.stream=p.stream
+    JOIN artifacts a ON a.job=p.job AND a.id=p.job AND a.class='text'
+    LEFT JOIN voice_names n ON n.profile=p.id
+    WHERE p.embedding IS NOT NULL AND l.audio_removed=0
+      AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
+      AND (l.text_until IS NULL OR l.text_until>unixepoch());

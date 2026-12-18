@@ -9,7 +9,7 @@ The private JSON response uses schema `voice-groups.v1`. Each entry in
 `suggested` contains opaque profile IDs, a distinct recording count and
 the lowest cross-recording cosine similarity. `unlinked` lists remaining
 eligible IDs. A similarity score is not a probability. Treat each suggestion
-as a candidate for human review. Never use it for authentication.
+as a candidate for [human review](voice-review.md). Never use it for authentication.
 
 ## Decision rule
 

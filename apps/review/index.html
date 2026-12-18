@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Voice review · Omni</title>
+    <link rel="stylesheet" href="/review.css" />
+    <script type="module" src="/review.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <div class="brand">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <circle cx="18" cy="18" r="18" fill="currentColor" />
+            <path
+              d="M8 16v4m5-9v14m5-18v22m5-17v12m5-8v4"
+              stroke="white"
+              stroke-width="2.6"
+              stroke-linecap="round"
+            /></svg
+          >Omni
+        </div>
+        <span class="section">People</span>
+        <div class="library">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="11" rx="2" />
+            <path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg
+          ><span id="library">Local session</span>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading">
+        <div>
+          <h1>Voice review</h1>
+          <p>
+            Listen to clips from different recordings before confirming a name.
+          </p>
+        </div>
+        <button id="refresh" class="outline">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 10a8 8 0 1 0-1.6 7M20 4v6h-6" /></svg
+          >Refresh
+        </button>
+      </div>
+      <p id="notice" role="status"></p>
+      <div id="workspace" hidden>
+        <aside>
+          <div class="tabs">
+            <button id="suggested">Suggested <span></span></button
+            ><button id="confirmed">Confirmed <span></span></button>
+          </div>
+          <div id="voices" aria-label="Voice groups"></div>
+        </aside>
+        <section id="detail" aria-label="Selected voice"></section>
+      </div>
+    </main>
+    <template id="player">
+      <article>
+        <div class="meta"><strong></strong><span></span></div>
+        <div class="controls">
+          <button class="play" aria-label="Play clip">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path class="triangle" d="M6 4v16l13-8z" />
+              <path class="bars" d="M5 4h5v16H5zm9 0h5v16h-5z" />
+            </svg>
+          </button>
+          <canvas width="960" height="90" aria-hidden="true"></canvas>
+          <time></time>
+        </div>
+      </article>
+    </template>
+    <template id="naming">
+      <form>
+        <label for="name">Speaker name</label>
+        <div class="submit">
+          <input
+            type="text"
+            id="name"
+            required
+            maxlength="80"
+            autocomplete="off"
+            placeholder="Enter a name"
+          /><button class="primary" disabled>Confirm name</button>
+        </div>
+        <p></p>
+      </form>
+    </template>
+  </body>
+</html>

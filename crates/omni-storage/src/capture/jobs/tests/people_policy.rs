@@ -392,3 +392,150 @@ fn suggestions_are_scoped_to_live_compatible_profiles() -> Result<()> {
     assert!(expired.unlinked.is_empty() && expired.suggested.is_empty());
     Ok(())
 }
+
+fn review_fixture(root: &Path) -> Result<(Vault, Vec<String>)> {
+    let (mut v, req) = voice_fixture(root)?;
+    v.extract_voice(&req, |_, _, _| Ok(unit_vector()))?;
+    v.0.execute_batch(
+        "INSERT INTO sessions SELECT 's2','rec2',device,format,conversion,next_seq FROM sessions;
+        INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm)
+        SELECT 's2',seq,first_sample,end_sample,pcm FROM chunks;
+        UPDATE devices SET quota=800000,used=768000;",
+    )?;
+    let id = v.enqueue(&Job {
+        start: 0,
+        end: 192000,
+        recording: "rec2".into(),
+        operation: Operation::Diarize,
+        ..job()
+    })?;
+    let path = root.join("lease2");
+    v.lease("demo", Operation::Diarize, 120, &path)?;
+    let raw: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+    v.complete(
+        &id,
+        raw["token"].as_str().unwrap(),
+        &Submission {
+            start: 0,
+            end: 192000,
+            recording: "rec2".into(),
+            output: Output::Turns {
+                turns: vec![Turn {
+                    speaker: 1,
+                    start: 0,
+                    end: 192000,
+                }],
+            },
+            ..output()
+        },
+    )?;
+    let grant = v.record_consent(&event("q", Decision::Allow))?;
+    v.extract_voice(
+        &people::EmbeddingRequest {
+            participant: "q".into(),
+            job: id,
+            grant,
+            ..req
+        },
+        |_, _, _| Ok(unit_vector()),
+    )?;
+    let groups = v.review_voices("demo")?;
+    assert_eq!(groups.len(), 1);
+    assert!(groups[0].name.is_none());
+    let ids = groups[0]
+        .clips
+        .iter()
+        .map(|c| c.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 2);
+    Ok((v, ids))
+}
+
+#[test]
+fn review_confirms_exact_clips_across_recordings_and_survives_restart() -> Result<()> {
+    use people::review::Confirmation;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let (mut v, ids) = review_fixture(root)?;
+    let confirm = || Confirmation {
+        profiles: ids.clone(),
+        name: "진우 Alex".into(),
+    };
+    assert!(v.review_voices("other")?.is_empty());
+    assert!(v.review_audio("other", &ids[0]).is_err());
+    assert!(v.confirm_voice("other", confirm()).is_err());
+    assert!(
+        v.confirm_voice(
+            "demo",
+            Confirmation {
+                profiles: ids[..1].to_vec(),
+                ..confirm()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        v.confirm_voice(
+            "demo",
+            Confirmation {
+                name: "   ".into(),
+                ..confirm()
+            }
+        )
+        .is_err()
+    );
+    let (rate, channels, pcm) = v.review_audio("demo", &ids[0])?;
+    assert_eq!((rate, channels, pcm.len()), (48000, 1, 288000));
+    v.confirm_voice("demo", confirm())?;
+    assert!(v.confirm_voice("demo", confirm()).is_err());
+    drop(v);
+    let mut v = Vault::open(&root.join("capture.db"), &root.join("key"))?;
+    assert_eq!(
+        v.review_voices("demo")?[0].name.as_deref(),
+        Some("진우 Alex")
+    );
+    for rec in ["rec", "rec2"] {
+        let names = &v.listening("demo", rec)?["voice_names"];
+        assert_eq!(names[0]["name"], "진우 Alex");
+        assert_eq!(names[0]["start"], 4800);
+        assert_eq!(names[0]["end"], 148800);
+    }
+    v.record_consent(&event("p", Decision::Withdraw))?;
+    assert_eq!(v.review_voices("demo")?[0].clips.len(), 1);
+    assert_eq!(
+        v.listening("demo", "rec")?["voice_names"],
+        serde_json::json!([])
+    );
+    v.record_consent(&event("q", Decision::Withdraw))?;
+    assert!(v.review_voices("demo")?.is_empty());
+    assert!(ids.iter().all(|id| v.review_audio("demo", id).is_err()));
+    assert_eq!(
+        v.0.query_row("SELECT COUNT(*) FROM voice_names", [], |r| r
+            .get::<_, usize>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn expired_sources_block_playback_and_stale_confirmation_before_sweep() -> Result<()> {
+    use people::review::Confirmation;
+    for field in ["audio_until", "text_until", "profile_until"] {
+        let dir = tempfile::tempdir()?;
+        let (mut v, ids) = review_fixture(dir.path())?;
+        v.0.execute(&format!("UPDATE lifetimes SET {field}=1"), [])?;
+        assert!(v.review_voices("demo")?.is_empty());
+        assert!(v.review_audio("demo", &ids[0]).is_err());
+        assert!(
+            v.confirm_voice(
+                "demo",
+                Confirmation {
+                    profiles: ids,
+                    name: "Alex".into()
+                }
+            )
+            .is_err()
+        );
+    }
+    Ok(())
+}

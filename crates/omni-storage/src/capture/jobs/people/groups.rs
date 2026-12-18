@@ -191,6 +191,16 @@ fn group(
     })
 }
 
+pub(super) fn review_candidates(
+    c: &Connection,
+    library: &str,
+    ids: &std::collections::HashSet<&str>,
+) -> Result<Vec<Suggestion>> {
+    let mut profiles = load(c, library)?;
+    profiles.retain(|p| ids.contains(p.id.as_str()));
+    Ok(group(&profiles, THRESHOLD, || Ok(()))?.suggested)
+}
+
 impl Vault {
     pub fn voice_groups(&self, library: &str) -> Result<VoiceGroups> {
         let profiles = load(&self.0, library)?;

@@ -833,6 +833,7 @@ dependencies = [
  "axum-server",
  "omni-protocol",
  "omni-storage",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
