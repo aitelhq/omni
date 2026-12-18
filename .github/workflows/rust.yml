@@ -74,3 +74,16 @@ jobs:
       - run: docker build --target worker -t omni-stage3-worker:dev .
       - run: docker build -f deploy/Dockerfile.test -t omni-stage3-fixture:dev .
       - run: python3 deploy/smoke.py
+  virtual-input:
+    name: Linux virtual microphone and audio service recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -f deploy/Dockerfile.capture --target virtual-input -t omni-alsa:ci .
+      - name: Exercise ALSA without host audio, persistent storage or a network
+        run: |
+          docker run --rm -i --network none --cap-drop ALL --read-only \
+            --tmpfs /tmp:rw,mode=1777 omni-alsa:ci bash < scripts/linux-virtual.sh
