@@ -77,12 +77,27 @@ async fn list(
     })
     .await
 }
+async fn image(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    read(home, h, move |r| {
+        Ok(([(header::CONTENT_TYPE, "image/png")], r.image(&id)?))
+    })
+    .await
+}
 async fn recording(
     State(home): State<PathBuf>,
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Reply<Json<Value>> {
-    read(home, h, move |r| Ok(Json(r.recording(&id)?))).await
+    read(home, h, move |r| {
+        let mut snapshot = r.recording(&id)?;
+        snapshot["images"] = serde_json::to_value(r.visuals(Some(&id), None)?)?;
+        Ok(Json(snapshot))
+    })
+    .await
 }
 async fn segment(
     State(home): State<PathBuf>,
@@ -134,7 +149,7 @@ async fn protect(State(host): State<String>, req: Request, next: Next) -> Respon
         ("cross-origin-resource-policy", "same-origin"),
         (
             "content-security-policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ),
     ] {
         res.headers_mut()
@@ -205,7 +220,19 @@ async fn search(
     h: HeaderMap,
     Json(q): Json<omni_storage::capture::jobs::search::Search>,
 ) -> Reply<Json<Vec<Value>>> {
-    read(home, h, move |r| Ok(Json(r.search(&q)?))).await
+    read(home, h, move |r| {
+        let mut hits = r.search(&q)?;
+        if q.speaker.is_none() {
+            let images = r.visuals(q.recording.as_deref(), Some(&q.query))?;
+            hits.extend(images.into_iter().filter(|item| {
+                item["start"]
+                    .as_u64()
+                    .is_some_and(|v| v >= q.start.unwrap_or(0) && v < q.end.unwrap_or(u64::MAX))
+            }));
+        }
+        Ok(Json(hits))
+    })
+    .await
 }
 pub async fn serve(home: PathBuf) -> Result<()> {
     vault(&home)?;
@@ -244,6 +271,7 @@ pub async fn serve(home: PathBuf) -> Result<()> {
         .route("/v1/archive/{operation}", post(archive))
         .route("/api/grants", post(issue))
         .route("/api/grants/{id}/revoke", post(revoke))
+        .route("/api/images/{id}", get(image))
         .route("/api/search", post(search))
         .route("/api/recordings", post(list))
         .route("/api/recordings/{id}", get(recording))

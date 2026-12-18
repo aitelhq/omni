@@ -31,6 +31,7 @@ function stop() {
 function clearRecording() {
     request++;
     stop();
+    clearImages();
     current = undefined;
     transcript.replaceChildren();
     el("transport").hidden = true;
@@ -124,6 +125,7 @@ function row(title, text) {
 }
 function render(s, frame) {
     current = s;
+    showImages(s);
     el("title").textContent = "Recording · " + s.recording.slice(0, 12);
     transcript.replaceChildren();
     el("transport").hidden = !s.audio_available || !s.committed.length;
@@ -278,7 +280,9 @@ async function load(search = false, after) {
         for (const item of items) {
             const b = row(item.created
                 ? new Date(item.created * 1000).toLocaleString()
-                : item.recording.slice(0, 12), item.text ?? "Recording · " + item.recording.slice(0, 12));
+                : item.recording.slice(0, 12), item.image
+                ? "Image · " + item.text
+                : (item.text ?? "Recording · " + item.recording.slice(0, 12)));
             b.onclick = () => {
                 for (const other of Array.from(list.children))
                     other.removeAttribute("aria-current");
@@ -450,4 +454,40 @@ el("question").onsubmit = (e) => {
     void memory(false);
 };
 btn("summary").onclick = () => void memory(true);
+let imageUrls = [];
+function clearImages() {
+    for (const url of imageUrls)
+        URL.revokeObjectURL(url);
+    imageUrls = [];
+    el("images").replaceChildren();
+}
+function showImages(s) {
+    clearImages();
+    for (const item of s.images) {
+        const b = row("Image · " + clock(item.start, s.sample_rate_hz), item.text || "No recognized text");
+        const img = document.createElement("img");
+        img.alt = "Attached image at " + clock(item.start, s.sample_rate_hz);
+        b.append(img);
+        b.onclick = () => {
+            position(item.start);
+            void listen();
+        };
+        el("images").append(b);
+        const observer = new IntersectionObserver((entries) => {
+            if (!entries.some((e) => e.isIntersecting))
+                return;
+            observer.disconnect();
+            void api("images/" + encodeURIComponent(item.image))
+                .then((res) => res.blob())
+                .then((blob) => {
+                if (current !== s || !b.isConnected)
+                    return;
+                img.src = URL.createObjectURL(blob);
+                imageUrls.push(img.src);
+            })
+                .catch(() => b.remove());
+        });
+        observer.observe(b);
+    }
+}
 export {};

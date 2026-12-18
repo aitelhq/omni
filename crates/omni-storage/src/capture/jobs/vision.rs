@@ -138,3 +138,44 @@ impl Vault {
         ))
     }
 }
+
+impl super::timeline::Reader<'_> {
+    pub fn image(&self, id: &str) -> Result<Vec<u8>> {
+        Ok(self.db.query_row(
+            "SELECT png FROM visible_images WHERE id=? AND library=?",
+            params![id, self.library],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn visuals(
+        &self,
+        recording: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<Vec<serde_json::Value>> {
+        let mut stmt = self.db.prepare(
+            "SELECT v.id,v.recording,v.frame,v.descriptor,
+         (SELECT group_concat(json_extract(value,'$.text'),' ') FROM json_each(t.regions))
+         FROM visible_images v LEFT JOIN image_text t ON v.id=t.image
+         WHERE v.library=?1 AND (?2 IS NULL OR v.recording=?2) ORDER BY v.recording,v.frame,v.id",
+        )?;
+        let mut rows = stmt.query(params![self.library, recording])?;
+        let mut result = vec![];
+        let normalize = |s: &str| s.split_whitespace().collect::<String>().to_lowercase();
+        let needle = query.map(normalize);
+        while let Some(row) = rows.next()? {
+            let text = row.get::<_, Option<String>>(4)?.unwrap_or_default();
+            if needle
+                .as_ref()
+                .is_some_and(|n| n.is_empty() || !normalize(&text).contains(n))
+            {
+                continue;
+            }
+            let d: Visual = serde_json::from_str(row.get_ref(3)?.as_str()?)?;
+            result.push(serde_json::json!({"image":row.get_ref(0)?.as_str()?,"recording":row.get_ref(1)?.as_str()?,"start":row.get::<_,u64>(2)?,"text":text,"source":d.source,"captured_us":d.captured_us}));
+            if needle.is_some() && result.len() == 100 {
+                break;
+            }
+        }
+        Ok(result)
+    }
+}

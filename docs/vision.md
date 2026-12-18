@@ -50,3 +50,11 @@ capture time and text boxes in source pixels with a top-left origin.
 Run again until it returns `null`. Keep stdout private. A failed job can be
 retried. The server validates coordinates and checks the source again
 before committing. Removal and expiry of the image invalidate all regions.
+
+## Timeline playback
+
+[Timeline readers](timeline.md) can search OCR text alongside speech.
+An image result opens the recording at the mapped frame. Use a speaker
+filter to restrict results to voice transcripts. The image strip fetches
+previews with the current session and releases them when the view changes.
+The archive integration API does not include images. OCR is approximate.

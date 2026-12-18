@@ -747,3 +747,32 @@ fn ocr_checks_coordinates_scope_and_deletion_during_work() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn visual_search_maps_offsets_and_hides_deleted_pixels() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let image = test_image(&mut v)?;
+    let mut account = |name: &str| -> Result<String> {
+        let path = dir.path().join(name);
+        v.add_reader(name, name, &path)?;
+        v.login(name, &fs::read_to_string(path)?)
+    };
+    let local = account("demo")?;
+    let other = account("other")?;
+    v.process_image("demo", |_| {
+        Ok("level\tpage_num\tx\n5\t1\t1\t1\t1\t1\t0\t0\t2\t1\t90\t서울".into())
+    })?;
+    v.with_reader(&local, |r| {
+        assert_eq!(r.visuals(None, Some("서 울"))?[0]["start"], 2);
+        assert!(!r.image(&image)?.is_empty());
+        Ok(())
+    })?;
+    assert!(v.with_reader(&other, |r| r.image(&image)).is_err());
+    assert!(v.with_reader(&other, |r| r.visuals(None, None))?.is_empty());
+    let impact = v.preview("demo", "rec")?;
+    v.delete("demo", "rec", &impact.confirmation)?;
+    assert!(v.with_reader(&local, |r| r.image(&image)).is_err());
+    assert!(v.with_reader(&local, |r| r.visuals(None, None))?.is_empty());
+    Ok(())
+}
