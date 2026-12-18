@@ -19,7 +19,10 @@ fn standalone_lifecycle() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("omni home");
     let cmd = |op: &str| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_omni"));
+        let mut c = Command::new(
+            std::env::var_os("OMNI_TEST_BINARY")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_omni").into()),
+        );
         c.arg("--home").arg(&home).arg(op);
         c
     };
