@@ -17,6 +17,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Rebuild the local text index from active, retained final revisions
+    RebuildSearch,
     /// Issue a local timeline account secret to a new private file
     AddReader {
         id: String,
@@ -197,6 +199,7 @@ async fn main() -> Result<()> {
             omni_server::vault(&home)?.add_reader(&id, &library, &out)?
         }
         Command::RemoveReader { id } => omni_server::vault(&home)?.remove_reader(&id)?,
+        Command::RebuildSearch => println!("{}", omni_server::vault(&home)?.rebuild_search()?),
         Command::Timeline => omni_server::timeline::serve(home).await?,
         Command::Review { library } => omni_server::review::serve(home, library).await?,
         Command::VoiceGroups { library } => {

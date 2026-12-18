@@ -469,3 +469,89 @@ fn timeline_checks_each_object_and_rejects_stale_sessions() -> Result<()> {
     assert!(v.with_reader(&foreign, |r| r.page(None, 1)).is_err());
     Ok(())
 }
+
+#[test]
+fn search_tracks_revisions_ranges_and_grants() -> Result<()> {
+    use search::Search;
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let mut account = |lib: &str| -> Result<String> {
+        let path = dir.path().join(lib);
+        v.add_reader(lib, lib, &path)?;
+        v.login(lib, &fs::read_to_string(path)?)
+    };
+    let reader = account("demo")?;
+    let foreign = account("private")?;
+    let id = v.enqueue(&job())?;
+    let (_, token) = claim(&mut v, &dir.path().join("grant"))?;
+    v.complete(
+        &id,
+        &token,
+        &Submission {
+            output: Output::Timed {
+                text: "인공 지능 Omni".into(),
+                revision: 2,
+                words: vec![
+                    Word {
+                        start: 1,
+                        end: 2,
+                        text: "인공지능".into(),
+                    },
+                    Word {
+                        start: 2,
+                        end: 3,
+                        text: "Omni".into(),
+                    },
+                ],
+            },
+            ..output()
+        },
+    )?;
+    let search = |query: &str| Search {
+        query: query.to_string(),
+        ..Search::default()
+    };
+    v.with_reader(&reader, |r| {
+        assert_eq!(r.search(&search("인공지능"))?[0]["end"], 2);
+        assert_eq!(r.search(&search("OMNI"))?[0]["start"], 2);
+        assert_eq!(r.search(&search("지능omni"))?[0]["start"], 1);
+        assert!(
+            r.search(&Search {
+                start: Some(2),
+                ..search("인공")
+            })?
+            .is_empty()
+        );
+        assert!(
+            r.search(&Search {
+                speaker: Some("absent".into()),
+                ..search("인공")
+            })?
+            .is_empty()
+        );
+        Ok(())
+    })?;
+    assert!(
+        v.with_reader(&foreign, |r| r.search(&search("omni")))?
+            .is_empty()
+    );
+    let next = v.enqueue(&Job {
+        model: "fixture@2".into(),
+        ..job()
+    })?;
+    let (_, token) = claim(&mut v, &dir.path().join("next"))?;
+    v.complete(&next, &token, &output())?;
+    assert!(
+        v.with_reader(&reader, |r| r.search(&search("omni")))?
+            .is_empty()
+    );
+    assert_eq!(v.rebuild_search()?, 1);
+    assert_eq!(
+        v.with_reader(&reader, |r| r.search(&search("hello")))?
+            .len(),
+        1
+    );
+    v.0.execute("UPDATE lifetimes SET text_until=1", [])?;
+    assert_eq!(v.rebuild_search()?, 0);
+    Ok(())
+}

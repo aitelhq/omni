@@ -14,3 +14,15 @@ INSERT OR IGNORE INTO timeline_dates(stream,created) SELECT id,0 FROM sessions;
 CREATE TRIGGER IF NOT EXISTS timeline_date AFTER INSERT ON sessions BEGIN
     INSERT INTO timeline_dates(stream) VALUES(NEW.id);
 END;
+
+-- Match the reconciliation worker's last-enqueued completed revision rule.
+CREATE VIEW IF NOT EXISTS active_transcripts AS
+WITH ranked AS (
+ SELECT j.id,j.stream,j.first_sample,j.end_sample,d.library,s.recording,a.content,
+        row_number() OVER (PARTITION BY j.stream,j.first_sample,j.end_sample ORDER BY j.rowid DESC) AS priority
+ FROM jobs j JOIN sessions s ON s.id=j.stream JOIN devices d ON d.id=s.device
+ JOIN lifetimes l ON l.stream=j.stream JOIN artifacts a ON a.id=j.id AND a.job=j.id
+ WHERE j.operation='transcribe' AND j.state='done' AND a.class='text'
+ AND (l.text_until IS NULL OR l.text_until>unixepoch())
+)
+SELECT * FROM ranked WHERE priority=1;

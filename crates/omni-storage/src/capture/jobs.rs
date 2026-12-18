@@ -8,6 +8,7 @@ pub mod dispatch;
 mod listening;
 pub mod people;
 mod retention;
+pub mod search;
 pub mod timeline;
 pub use retention::{Impact, Retention};
 

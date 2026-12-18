@@ -1,6 +1,6 @@
 # Omni system architecture
 
-**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The workspace implements local startup, [authenticated audio ingest](ingest.md), encrypted storage and replay. The [worker and retention guide](deployment.md) describes the current job queue, scoped access and live deletion. User sessions and model inference remain design targets.
+**Design proposal for [Foundation](https://github.com/aitelhq/omni/milestone/1).** Rust is the selected core language. The workspace implements local startup, [authenticated audio ingest](ingest.md), encrypted storage and replay. The [worker and retention guide](deployment.md) describes the current job queue, scoped access and live deletion. The [timeline API](timeline.md) scopes reader sessions and transcript search to a single library.
 
 A phone should be able to keep recording while a GPU server restarts. Replacing a Korean speech model should leave the original recording and any speaker corrections intact. Adding a camera should require a capture adapter and a processor, with no change to how a user grants access or deletes a recording.
 
