@@ -1,0 +1,5 @@
+numpy==2.5.5
+soxr==1.2.0
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4
+webrtcvad-wheels==2.0.14.post1

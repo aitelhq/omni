@@ -122,9 +122,12 @@ fn withdrawal_revokes_both_sides_and_rejects_delayed_writes() -> Result<()> {
     let left = v.begin_profile("demo", "a", &a, &first, &turn(), "v1")?;
     let pending = v.begin_profile("demo", "a", &a, &first, &turn(), "v2")?;
     let right = v.begin_profile("demo", "b", &b, &second, &turn(), "v1")?;
-    v.finish_profile(&left, b"fixture-a")?;
-    v.finish_profile(&right, b"fixture-b")?;
+    people::finish_profile(&v.0, &left, b"fixture-a")?;
+    people::finish_profile(&v.0, &right, b"fixture-b")?;
     assert!(v.begin_match("other", &left, &right).is_err());
+    let incompatible = v.begin_profile("demo", "b", &b, &second, &turn(), "v3")?;
+    people::finish_profile(&v.0, &incompatible, b"fixture-c")?;
+    assert!(v.begin_match("demo", &left, &incompatible).is_err());
     let done = v.begin_match("demo", &left, &right)?;
     v.finish_match(&done, 0.4)?;
     let running = v.begin_match("demo", &right, &left)?;
@@ -148,7 +151,7 @@ fn withdrawal_revokes_both_sides_and_rejects_delayed_writes() -> Result<()> {
         ),
         (1, 0, 0)
     );
-    assert_eq!(v.preview("demo", "rec2")?.voice_profiles, 1);
+    assert_eq!(v.preview("demo", "rec2")?.voice_profiles, 2);
     assert!(v.record_consent(&event("a", Decision::Allow)).is_err());
     let new = v.record_consent(&Consent {
         previous: Some(withdrawn),
@@ -156,7 +159,7 @@ fn withdrawal_revokes_both_sides_and_rejects_delayed_writes() -> Result<()> {
     })?;
     assert_ne!(a, new);
     assert!(worker.finish_match(&running, 0.9).is_err());
-    assert!(worker.finish_profile(&pending, b"late").is_err());
+    assert!(people::finish_profile(&worker.0, &pending, b"late").is_err());
     assert!(
         v.begin_profile("demo", "a", &a, &first, &turn(), "v1")
             .is_err()
@@ -184,7 +187,7 @@ fn restore_resets_permission_and_retention_blocks_late_results() -> Result<()> {
             profile_until: Some(1),
         },
     )?;
-    assert!(v.finish_profile(&ticket, b"late").is_err());
+    assert!(people::finish_profile(&v.0, &ticket, b"late").is_err());
     assert!(
         v.begin_profile("demo", "a", &id, &job, &turn(), "v1")
             .is_err()
@@ -197,7 +200,7 @@ fn restore_resets_permission_and_retention_blocks_late_results() -> Result<()> {
         "restore_reset"
     );
     assert_eq!(copy.preview("demo", "rec")?.voice_profiles, 0);
-    assert!(copy.finish_profile(&ticket, b"late").is_err());
+    assert!(people::finish_profile(&copy.0, &ticket, b"late").is_err());
     Ok(())
 }
 
@@ -209,7 +212,7 @@ fn deletion_removes_profile_without_revoking_library_consent() -> Result<()> {
     let id = v.record_consent(&event("p", Decision::Allow))?;
     let old = v.preview("demo", "rec")?;
     let ticket = v.begin_profile("demo", "p", &id, &job, &turn(), "v1")?;
-    v.finish_profile(&ticket, b"fixture")?;
+    people::finish_profile(&v.0, &ticket, b"fixture")?;
     assert!(v.delete("demo", "rec", &old.confirmation).is_err());
     let preview = v.preview("demo", "rec")?;
     assert_eq!(preview.voice_profiles, 1);
@@ -220,5 +223,130 @@ fn deletion_removes_profile_without_revoking_library_consent() -> Result<()> {
         0
     );
     assert_eq!(v.consent_status("demo", "p")?["allowed"], true);
+    Ok(())
+}
+
+fn voice_fixture(root: &Path) -> Result<(Vault, people::EmbeddingRequest)> {
+    let mut v = fixture(root)?;
+    v.0.execute_batch(
+        "DELETE FROM chunks;
+        INSERT INTO chunks(stream,seq,first_sample,end_sample,pcm)
+            VALUES('stream',0,0,192000,zeroblob(384000));
+        UPDATE devices SET quota=400000,used=384000;",
+    )?;
+    let id = v.enqueue(&Job {
+        start: 0,
+        end: 192000,
+        operation: Operation::Diarize,
+        ..job()
+    })?;
+    let path = root.join("diar");
+    v.lease("demo", Operation::Diarize, 120, &path)?;
+    let raw: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+    v.complete(
+        &id,
+        raw["token"].as_str().unwrap(),
+        &Submission {
+            start: 0,
+            end: 192000,
+            output: Output::Turns {
+                turns: vec![
+                    Turn {
+                        speaker: 1,
+                        start: 0,
+                        end: 192000,
+                    },
+                    Turn {
+                        speaker: 2,
+                        start: 180000,
+                        end: 192000,
+                    },
+                ],
+            },
+            ..output()
+        },
+    )?;
+    let grant = v.record_consent(&event("p", Decision::Allow))?;
+    Ok((
+        v,
+        people::EmbeddingRequest {
+            job: id,
+            library: "demo".into(),
+            participant: "p".into(),
+            grant,
+            turn: Turn {
+                speaker: 1,
+                start: 4800,
+                end: 148800,
+            },
+        },
+    ))
+}
+
+fn unit_vector() -> Vec<u8> {
+    let mut bytes = vec![0; people::DIMENSIONS * 4];
+    bytes[..4].copy_from_slice(&1f32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn extraction_rechecks_withdrawal_before_publish() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut v, req) = voice_fixture(dir.path())?;
+    let mut operator = Vault::open(&dir.path().join("capture.db"), &dir.path().join("key"))?;
+    let result = v.extract_voice(&req, |pcm, rate, channels| {
+        assert_eq!((pcm.len(), rate, channels), (288000, 48000, 1));
+        let previous = operator.record_consent(&event("p", Decision::Withdraw))?;
+        operator.record_consent(&Consent {
+            previous: Some(previous),
+            ..event("p", Decision::Allow)
+        })?;
+        Ok(unit_vector())
+    });
+    assert!(result.is_err());
+    assert_eq!(v.preview("demo", "rec")?.voice_profiles, 0);
+    assert!(
+        v.extract_voice(&req, |_, _, _| panic!("expired grant"))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn extraction_is_idempotent_and_tracks_source_even_with_competing_workers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut v, mut req) = voice_fixture(dir.path())?;
+    for end in [148799, 192000] {
+        req.turn.end = end;
+        assert!(
+            v.extract_voice(&req, |_, _, _| panic!("ineligible span"))
+                .is_err()
+        );
+    }
+    req.turn.end = 148800;
+    for bad in [
+        vec![0; 12],
+        vec![0; 768],
+        f32::NAN.to_le_bytes().repeat(192),
+    ] {
+        assert!(v.extract_voice(&req, |_, _, _| Ok(bad)).is_err());
+    }
+    assert!(
+        v.extract_voice(&req, |_, _, _| Err("quality".into()))
+            .is_err()
+    );
+    assert_eq!(v.preview("demo", "rec")?.voice_profiles, 0);
+    let mut other = Vault::open(&dir.path().join("capture.db"), &dir.path().join("key"))?;
+    let winner = v.extract_voice(&req, |_, _, _| {
+        let first = other.extract_voice(&req, |_, _, _| Ok(unit_vector()))?;
+        assert!(!first.reused);
+        Ok(unit_vector())
+    })?;
+    assert!(winner.reused);
+    let again = v.extract_voice(&req, |_, _, _| panic!("duplicate inference"))?;
+    assert_eq!(again.id, winner.id);
+    assert_eq!(v.preview("demo", "rec")?.voice_profiles, 1);
+    v.0.query_row("SELECT 1 FROM voice_profiles WHERE id=? AND model=? AND job=? AND grant_id=? AND speaker=1 AND first_sample=4800 AND end_sample=148800 AND length(embedding)=768",
+        params![winner.id,people::MODEL,req.job,req.grant], |_|Ok(()))?;
     Ok(())
 }

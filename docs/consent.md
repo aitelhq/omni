@@ -60,7 +60,6 @@ cannot supersede a later withdrawal. An active grant cannot be renewed in place.
   Require fresh opt-in before processing. Protect and expire backup copies
   independently. Reconcile other deletions before serving restored data.
 
-This stage implements the policy and storage boundary. Tests use synthetic
-profile bytes and scores. [Embedding extraction](https://github.com/aitelhq/omni/issues/20)
-and [recurring speaker matching](https://github.com/aitelhq/omni/issues/21)
-are separate work. No biometric worker or automatic enrollment runs here.
+The optional [embedding command](embeddings.md) requires an explicit source
+and a live grant. No automatic enrollment runs. Recurring speaker matching
+is tracked in [#21](https://github.com/aitelhq/omni/issues/21).

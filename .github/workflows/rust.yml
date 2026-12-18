@@ -16,6 +16,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Test listening recovery and late speaker corrections
         run: python3 -m unittest deploy.test_reconcile
+      - name: Test voice quality filters without model downloads
+        run: |
+          python3 -m venv "$RUNNER_TEMP/voice"
+          "$RUNNER_TEMP/voice/bin/python" -m pip install --only-binary=:all: -r deploy/voice/requirements.txt
+          "$RUNNER_TEMP/voice/bin/python" -m unittest deploy.voice.test_worker
       - name: Test offline model selection and rollback
         run: python3 -m unittest deploy.test_packs
       - name: Test recording boundaries and diarization metrics

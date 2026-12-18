@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod voice;
 use clap::{Parser, Subcommand};
 use omni_server::Result;
 use omni_storage::capture::jobs::{Operation, Retention};
@@ -39,6 +40,14 @@ enum Command {
     },
     /// Record participant consent from a private JSON file
     Consent { manifest: PathBuf },
+    /// Extract one consented voice embedding with a trusted local Python runtime
+    Embed {
+        manifest: PathBuf,
+        #[arg(long)]
+        python: PathBuf,
+        #[arg(long)]
+        model: PathBuf,
+    },
     /// Check the latest decision for an opaque participant ID
     ConsentStatus {
         #[arg(long)]
@@ -157,6 +166,11 @@ async fn main() -> Result<()> {
             let event = serde_json::from_slice(&data).map_err(|_| "invalid consent manifest")?;
             println!("{}", omni_server::vault(&home)?.record_consent(&event)?);
         }
+        Command::Embed {
+            manifest,
+            python,
+            model,
+        } => voice::embed(&home, &manifest, &python, &model)?,
         Command::ConsentStatus {
             library,
             participant,

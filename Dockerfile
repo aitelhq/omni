@@ -2,6 +2,7 @@ FROM rust:1.98-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY deploy/voice/worker.py deploy/voice/requirements.txt ./deploy/voice/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p omni-cli && cp target/release/omni /usr/local/bin/omni
