@@ -26,3 +26,17 @@ WITH ranked AS (
  AND (l.text_until IS NULL OR l.text_until>unixepoch())
 )
 SELECT * FROM ranked WHERE priority=1;
+
+-- Derived material is attached to a final artifact, never to a reader.
+CREATE TABLE IF NOT EXISTS summary_spans(
+    artifact TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    excerpt TEXT NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS discard_old_summary AFTER UPDATE OF state ON jobs
+WHEN NEW.state='done' AND NEW.operation='transcribe'
+BEGIN
+ DELETE FROM summary_spans WHERE artifact IN
+ (SELECT id FROM jobs WHERE stream=NEW.stream AND first_sample=NEW.first_sample
+  AND end_sample=NEW.end_sample AND operation='transcribe' AND rowid<NEW.rowid);
+END;

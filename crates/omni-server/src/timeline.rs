@@ -142,6 +142,13 @@ async fn protect(State(host): State<String>, req: Request, next: Next) -> Respon
     }
     res
 }
+async fn summary(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Reply<Json<omni_storage::capture::jobs::memory::Summary>> {
+    read(home, h, move |r| Ok(Json(r.summary(&id)?))).await
+}
 async fn search(
     State(home): State<PathBuf>,
     h: HeaderMap,
@@ -180,6 +187,7 @@ pub async fn serve(home: PathBuf) -> Result<()> {
         )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/recordings/{id}/summary", post(summary))
         .route("/api/search", post(search))
         .route("/api/recordings", post(list))
         .route("/api/recordings/{id}", get(recording))

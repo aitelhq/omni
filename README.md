@@ -111,3 +111,5 @@ Run `omni review --library demo` to [review suggested voices locally](docs/voice
 - Show which clips, voice data, and search entries a deletion will affect before you confirm it.
 
 See [Local timeline](docs/timeline.md) for reader accounts, recording queries and time-limited playback.
+
+See [Local memory](docs/memory.md) for source-linked summaries.
