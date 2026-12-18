@@ -1,6 +1,6 @@
 # Foundation deployment and worker jobs
 
-This is a development build. Use synthetic recordings. A checksum worker exercises the same job and storage boundaries that future speech workers will use. No GPU model, microphone application or public playback endpoint ships here.
+This is a development build. Use synthetic recordings. The checksum worker exercises job and storage boundaries without speech models. See the [operator runbook](operations.md) for capture, private playback and recovery.
 
 ## Standalone
 

@@ -5,7 +5,9 @@
 Omni is a self-hosted project for finding your way back to a moment through the people, words, and files you remember. It starts with conversations. The same timeline can bring together a recording, a whiteboard photo, and the document you were discussing.
 
 > **Project status**
-> Omni is in early development. The CLI and server support upload-only device grants, TLS WebSocket ingest, encrypted PCM storage, replay, scoped worker jobs and retention controls. Source builds of the capture clients are available for testing. User sessions, AI processing and playback are planned.
+> Omni is in early development. The CLI and server support upload-only device grants, TLS WebSocket ingest, encrypted PCM storage, replay, scoped worker jobs and retention controls. Source builds of the capture clients are available for testing. The local timeline supports authenticated playback. Optional workers process committed recordings.
+
+Start with the [platform evidence](docs/platforms.md) and [operator runbook](docs/operations.md) for an offline recording, playback and recovery drill.
 
 ## Audio capture comes first
 
@@ -13,7 +15,7 @@ The first collector targets microphone audio on **Android, iOS (iPhone), macOS, 
 
 Select a built-in or external microphone, check the active input and recording indicator, and pause or stop locally. The Rust client streams PCM over TLS, keeps a bounded encrypted buffer while offline and retries missing ranges. Background recording depends on the OS and device. Interruptions must be visible.
 
-The server stores recordings with optional lossless FLAC compression. The collector runs without AI models. Separate workers will handle transcription and speaker analysis later. Images, video and screen capture are outside the first collector's scope.
+The server stores recordings with optional lossless FLAC compression. The collector runs without AI models. Separate workers handle transcription and speaker analysis. Images, video and screen capture are outside the first collector's scope.
 
 See the [capture design and device checks](docs/architecture.md#audio-capture) and [Audio Capture milestone](https://github.com/aitelhq/omni/milestone/4).
 
