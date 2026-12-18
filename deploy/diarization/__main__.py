@@ -31,7 +31,14 @@ CAPS = dict(
 )
 
 
-def validate(grants):
+def pass_digest(base, generation):
+    if not generation:
+        return base
+    require(len(generation) == 64 and all(c in "0123456789abcdef" for c in generation))
+    return hashlib.sha256(f"{base}/replay/{generation}".encode()).hexdigest()
+
+
+def validate(grants, generation=None):
     require(bool(grants))
     cursor = 0
     identity = None
@@ -42,7 +49,8 @@ def validate(grants):
         require(
             job["operation"] == "diarize"
             and job["model"] == MODEL
-            and job["config_digest"] in (DIGEST, RESPONSIVE)
+            and job["config_digest"]
+            in (pass_digest(DIGEST, generation), pass_digest(RESPONSIVE, generation))
             and job["config_digest"] == grants[0]["job"]["config_digest"]
         )
         require(
@@ -114,7 +122,8 @@ def blocks(grants, fetch, rate, channels):
 
 
 def run(args, grants):
-    library, recording, rate, channels, mode = validate(grants)
+    generation = getattr(args, "generation", None)
+    library, recording, rate, channels, mode = validate(grants, generation)
     with args.model.open("rb") as f:
         require(hashlib.file_digest(f, "sha256").hexdigest() == SHA)
     context = ssl.create_default_context(cafile=args.ca)
@@ -130,6 +139,7 @@ def run(args, grants):
                 dict(
                     **source,
                     schema="speaker.v1",
+                    jobs=[[g["id"], g.get("attempt", 1)] for g in grants],
                     version=1,
                     sample_rate_hz=rate,
                     start=0,
@@ -145,7 +155,7 @@ def run(args, grants):
     def fetch(grant):
         return request(args.host, context, grant, "GET")
 
-    baseline = grants[0]["job"]["config_digest"] == DIGEST
+    baseline = grants[0]["job"]["config_digest"] == pass_digest(DIGEST, generation)
     with stream(args.library.resolve(), args.model, baseline=baseline) as update:
         previous = []
         frames = 0
@@ -173,6 +183,7 @@ def run(args, grants):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--generation")
     parser.add_argument("--describe", action="store_true")
     parser.add_argument("--digest", choices=["standard", "responsive"])
     parser.add_argument(
@@ -185,7 +196,11 @@ def main():
     if args.describe:
         print(json.dumps(CAPS))
     elif args.digest:
-        print(DIGEST if args.digest == "standard" else RESPONSIVE)
+        print(
+            pass_digest(
+                DIGEST if args.digest == "standard" else RESPONSIVE, args.generation
+            )
+        )
     else:
         require(args.ca and args.model and args.library)
         run(args, [json.loads(line) for line in sys.stdin if line.strip()])

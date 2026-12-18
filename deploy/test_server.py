@@ -12,7 +12,7 @@ from websockets.sync.client import connect
 
 
 @contextmanager
-def recording(root, clips, rate, channels, gap=0):
+def recording(root, clips, rate, channels, gap=0, after_clip=None, paced_acks=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:" + str(sock.getsockname()[1])
@@ -91,10 +91,12 @@ def recording(root, clips, rate, channels, gap=0):
             session = json.loads(ws.recv(timeout=5))["session"]
             rec = session["recording_id"]
             seq = offset = 0
+            origin = time.monotonic()
+            step = 96000 if paced_acks is None else rate // 5 * channels * 2
             for clip in clips:
                 start = offset
-                for i in range(0, len(clip), 96000):
-                    part = clip[i : i + 96000]
+                for i in range(0, len(clip), step):
+                    part = clip[i : i + step]
                     header = json.dumps(
                         dict(
                             version=1,
@@ -110,11 +112,21 @@ def recording(root, clips, rate, channels, gap=0):
                             payload_bytes=len(part),
                         )
                     ).encode()
+                    if paced_acks is not None:
+                        deadline = (
+                            origin + (offset + len(part) // (2 * channels)) / rate
+                        )
+                        time.sleep(max(0, deadline - time.monotonic()))
                     ws.send(len(header).to_bytes(4, "big") + header + part)
-                    assert "ack" in json.loads(ws.recv(timeout=5))
+                    ack = json.loads(ws.recv(timeout=5))["ack"]
+                    if paced_acks is not None:
+                        assert ack["contiguous"] == seq
+                        paced_acks.append(time.monotonic())
                     offset += len(part) // (2 * channels)
                     seq += 1
                 ranges.append((start, offset))
+                if after_clip:
+                    after_clip(cli, host, ca, context, rec, ranges.copy())
                 offset += gap
                 seq += bool(gap)
         yield cli, host, ca, context, rec, ranges

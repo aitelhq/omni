@@ -40,3 +40,5 @@ Run `cargo test --workspace --locked` and the container procedure in [deployment
 For Korean and English transcription on Apple Silicon, see [local streaming transcription](transcription.md).
 
 For independent recording-local speaker turns, see [diarization](diarization.md).
+
+For a combined operator view and recovery plans, see [listening reconciliation](reconciliation.md).
