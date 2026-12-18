@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use zeroize::Zeroizing;
 pub mod dispatch;
+pub mod integrations;
 mod listening;
 pub mod memory;
 pub mod people;

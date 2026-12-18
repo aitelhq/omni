@@ -53,3 +53,17 @@ BEGIN
  (SELECT id FROM jobs WHERE stream=NEW.stream AND first_sample=NEW.first_sample
   AND end_sample=NEW.end_sample AND operation='transcribe' AND rowid<NEW.rowid);
 END;
+
+CREATE TABLE IF NOT EXISTS integrations(
+ id TEXT PRIMARY KEY,
+ reader TEXT NOT NULL REFERENCES readers(id) ON DELETE CASCADE,
+ digest BLOB UNIQUE NOT NULL,
+ scopes TEXT NOT NULL,
+ expires INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS integration_owner ON integrations(reader);
+CREATE TABLE IF NOT EXISTS integration_audit(
+ grant_id TEXT NOT NULL,
+ event TEXT NOT NULL,
+ occurred INTEGER NOT NULL DEFAULT(unixepoch())
+) STRICT;

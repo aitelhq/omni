@@ -646,3 +646,51 @@ fn semantic_index_rechecks_access_after_inference_and_cascades() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn delegated_scope_is_bounded_expiring_and_audited_without_content() -> Result<()> {
+    use integrations::{Issue, Scope};
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let file = dir.path().join("key2");
+    v.add_reader("user", "demo", &file)?;
+    let session = v.login("user", &fs::read_to_string(file)?)?;
+    let req = |library: &str| Issue {
+        library: library.into(),
+        scopes: vec![Scope::Search],
+        ttl: 30,
+    };
+    assert!(v.issue_integration(&session, req("other")).is_err());
+    let grant = v.issue_integration(&session, req("demo"))?;
+    let token = grant["token"].as_str().unwrap();
+    assert!(v.with_reader(token, |r| r.recording("rec")).is_err());
+    for scope in [Scope::Source, Scope::Metadata, Scope::Export] {
+        assert!(
+            v.integration(token, scope, |_| -> Result<()> {
+                panic!("unexpected access")
+            })
+            .is_err()
+        );
+    }
+    v.integration(token, Scope::Search, |r| {
+        r.search(&search::Search {
+            query: "private query".into(),
+            ..Default::default()
+        })
+    })?;
+    v.revoke_integration(&session, grant["id"].as_str().unwrap())?;
+    assert!(v.integration(token, Scope::Search, |_| Ok(())).is_err());
+    let next = v.issue_integration(&session, req("demo"))?;
+    v.0.execute("UPDATE integrations SET expires=0", [])?;
+    assert!(
+        v.integration(next["token"].as_str().unwrap(), Scope::Search, |_| Ok(()))
+            .is_err()
+    );
+    let events: String = v.0.query_row(
+        "SELECT group_concat(event) FROM integration_audit",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(events, "issued,denied,denied,denied,search,revoked,issued");
+    Ok(())
+}
