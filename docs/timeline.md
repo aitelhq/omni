@@ -28,3 +28,18 @@ session and disable login. Restoring a snapshot removes reader accounts.
 The server derives the library from the account on every read. Unknown
 and inaccessible resources return the same 404. Revocation takes effect
 on the next request. Clients must discard previously delivered data.
+
+## Transcript search
+
+POST `/api/search` with a nonempty `query`. Optional filters are `speaker`
+(a confirmed name), `recording`, and half-open `start` and `end` sample
+offsets within each recording. The server returns up to 100 matches.
+For example, `{"query":"인공 지능 Omni","speaker":"Alex"}` also finds
+“인공지능 omni”. Matching ignores whitespace and case. Word-aligned
+results cover the matched words. If word text and transcript disagree,
+the entire final range is returned to avoid inventing timestamps.
+
+Only the latest completed job per exact source interval is searchable.
+The encrypted index is scanned within the reader's library. To remove
+superseded entries and reconstruct the index, run `omni rebuild-search`
+as the operator. The rebuild runs in one transaction across all libraries.

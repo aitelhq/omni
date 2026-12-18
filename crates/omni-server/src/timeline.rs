@@ -142,6 +142,13 @@ async fn protect(State(host): State<String>, req: Request, next: Next) -> Respon
     }
     res
 }
+async fn search(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Json(q): Json<omni_storage::capture::jobs::search::Search>,
+) -> Reply<Json<Vec<Value>>> {
+    read(home, h, move |r| Ok(Json(r.search(&q)?))).await
+}
 pub async fn serve(home: PathBuf) -> Result<()> {
     vault(&home)?;
     let tcp = TcpListener::bind("127.0.0.1:0").await?;
@@ -149,6 +156,7 @@ pub async fn serve(home: PathBuf) -> Result<()> {
     let app = Router::new()
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/search", post(search))
         .route("/api/recordings", post(list))
         .route("/api/recordings/{id}", get(recording))
         .route("/api/recordings/{id}/segments/{job}", get(segment))
