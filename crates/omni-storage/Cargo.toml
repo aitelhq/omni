@@ -15,3 +15,4 @@ zeroize = "1"
 rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 tempfile = "3"
+png = "0.18"

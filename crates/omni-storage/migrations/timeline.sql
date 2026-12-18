@@ -67,3 +67,17 @@ CREATE TABLE IF NOT EXISTS integration_audit(
  event TEXT NOT NULL,
  occurred INTEGER NOT NULL DEFAULT(unixepoch())
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS visuals(
+ id TEXT PRIMARY KEY,
+ stream TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ frame INTEGER NOT NULL,
+ descriptor TEXT NOT NULL,
+ png BLOB NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS visual_frame ON visuals(stream,frame);
+CREATE VIEW IF NOT EXISTS visible_images AS
+ SELECT v.*,d.library,s.recording FROM visuals v JOIN sessions s ON s.id=v.stream
+ JOIN devices d ON d.id=s.device JOIN lifetimes l ON l.stream=s.id
+ WHERE l.audio_removed=0 AND (l.audio_until IS NULL OR l.audio_until>unixepoch())
+ AND (l.text_until IS NULL OR l.text_until>unixepoch());

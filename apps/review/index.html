@@ -48,6 +48,44 @@
       <details id="privacy" hidden>
         <summary>Privacy and retention</summary>
         <div id="settings"></div>
+        <details id="capture">
+          <summary>Attach an image to the selected recording</summary>
+          <label
+            >Recording sample offset<input
+              id="offset"
+              type="number"
+              min="0"
+              step="1"
+              value="0"
+          /></label>
+          <label
+            >Choose a photo<input
+              type="file"
+              accept="image/png,image/jpeg"
+              id="photo"
+          /></label>
+          <button id="window" class="outline">Select a window or tab</button>
+          <button id="discard" class="outline">Stop and discard</button>
+          <p role="status" id="captureStatus">No capture active.</p>
+          <video id="live" muted playsinline hidden></video>
+          <div id="crop" hidden>
+            <div class="dates">
+              <label
+                >Left<input id="left" type="number" value="0" min="0"
+              /></label>
+              <label
+                >Top<input id="top" type="number" value="0" min="0"
+              /></label>
+              <label>Width<input id="width" type="number" min="1" /></label>
+              <label>Height<input id="height" type="number" min="1" /></label>
+            </div>
+            <button id="freeze" class="outline">
+              Preview region and stop sharing
+            </button>
+          </div>
+          <canvas id="imagePreview" hidden></canvas>
+          <button id="saveImage" class="outline" disabled>Save preview</button>
+        </details>
         <p id="outcome" role="status"></p>
       </details>
       <div id="workspace" hidden>
