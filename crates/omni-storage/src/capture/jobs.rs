@@ -8,6 +8,7 @@ pub mod dispatch;
 mod listening;
 pub mod people;
 mod retention;
+pub mod timeline;
 pub use retention::{Impact, Retention};
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;

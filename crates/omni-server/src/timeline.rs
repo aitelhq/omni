@@ -1,0 +1,166 @@
+//! Local timeline listener. No reader secrets or session tokens in URLs.
+use super::{Result, vault};
+use axum::{
+    Json, Router,
+    extract::{Path, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use omni_storage::capture::{
+    Vault,
+    jobs::timeline::{Cursor, Reader},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use tokio::net::TcpListener;
+
+type Reply<T> = std::result::Result<T, StatusCode>;
+async fn run<T: Send + 'static>(
+    home: PathBuf,
+    work: impl FnOnce(&mut Vault) -> Result<T> + Send + 'static,
+) -> Reply<T> {
+    tokio::task::spawn_blocking(move || work(&mut vault(&home)?))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|_| StatusCode::NOT_FOUND)
+}
+fn bearer(headers: &HeaderMap) -> Reply<String> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(str::to_owned)
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+async fn read<T: Send + 'static>(
+    home: PathBuf,
+    h: HeaderMap,
+    work: impl FnOnce(&Reader<'_>) -> Result<T> + Send + 'static,
+) -> Reply<T> {
+    let token = bearer(&h)?;
+    run(home, move |v| v.with_reader(&token, work)).await
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Login {
+    id: String,
+    secret: String,
+}
+async fn login(State(home): State<PathBuf>, Json(l): Json<Login>) -> Reply<Json<Value>> {
+    run(home, move |v| {
+        Ok(Json(json!({"token":v.login(&l.id,&l.secret)?,"ttl":900})))
+    })
+    .await
+    .map_err(|_| StatusCode::UNAUTHORIZED)
+}
+async fn logout(State(home): State<PathBuf>, h: HeaderMap) -> Reply<StatusCode> {
+    let token = bearer(&h)?;
+    run(home, move |v| v.logout(&token)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    after: Option<Cursor>,
+    limit: Option<usize>,
+}
+async fn list(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Json(p): Json<Page>,
+) -> Reply<Json<Value>> {
+    read(home, h, move |r| {
+        Ok(Json(r.page(p.after, p.limit.unwrap_or(25))?))
+    })
+    .await
+}
+async fn recording(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Reply<Json<Value>> {
+    read(home, h, move |r| Ok(Json(r.recording(&id)?))).await
+}
+async fn segment(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Path((id, job)): Path<(String, String)>,
+) -> Reply<Json<Value>> {
+    read(home, h, move |r| Ok(Json(r.segment(&id, &job)?))).await
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Range {
+    start: u64,
+    end: u64,
+}
+async fn audio<const PREVIEW: bool>(
+    State(home): State<PathBuf>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(p): Json<Range>,
+) -> impl IntoResponse {
+    read(home, h, move |r| {
+        let (rate, channels, pcm) = r.audio(&id, p.start, p.end, PREVIEW)?;
+        Ok((
+            [
+                ("content-type", "application/octet-stream".to_owned()),
+                ("x-rate", rate.to_string()),
+                ("x-channels", channels.to_string()),
+            ],
+            pcm,
+        ))
+    })
+    .await
+}
+
+async fn protect(State(host): State<String>, req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    if headers.get(header::HOST).and_then(|v| v.to_str().ok()) != Some(&host)
+        || headers
+            .get(header::ORIGIN)
+            .is_some_and(|v| v != format!("http://{host}").as_str())
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut res = next.run(req).await;
+    for (name, value) in [
+        ("cache-control", "no-store"),
+        ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
+        ("cross-origin-resource-policy", "same-origin"),
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
+    ] {
+        res.headers_mut()
+            .insert(name, header::HeaderValue::from_static(value));
+    }
+    res
+}
+pub async fn serve(home: PathBuf) -> Result<()> {
+    vault(&home)?;
+    let tcp = TcpListener::bind("127.0.0.1:0").await?;
+    let host = tcp.local_addr()?.to_string();
+    let app = Router::new()
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/recordings", post(list))
+        .route("/api/recordings/{id}", get(recording))
+        .route("/api/recordings/{id}/segments/{job}", get(segment))
+        .route("/api/recordings/{id}/preview", post(audio::<true>))
+        .route("/api/recordings/{id}/play", post(audio::<false>))
+        .layer(middleware::from_fn_with_state(host.clone(), protect))
+        .with_state(home);
+    println!("http://{host}/");
+    axum::serve(tcp, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

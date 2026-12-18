@@ -109,3 +109,5 @@ Run `omni review --library demo` to [review suggested voices locally](docs/voice
 - Keep recording and long-term voice matching separate. Retain voice profiles only for participants who opt in.
 - Set independent retention periods for audio, transcripts, and voice profiles.
 - Show which clips, voice data, and search entries a deletion will affect before you confirm it.
+
+See [Local timeline](docs/timeline.md) for reader accounts, recording queries and time-limited playback.

@@ -419,3 +419,53 @@ fn expire_independent_classes_without_resurrection() -> Result<()> {
     assert!(!impact.playback_available);
     Ok(())
 }
+
+#[test]
+fn timeline_checks_each_object_and_rejects_stale_sessions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut v = fixture(dir.path())?;
+    let mut login = |id: &str, lib: &str| -> Result<String> {
+        let file = dir.path().join(id);
+        v.add_reader(id, lib, &file)?;
+        assert!(v.login(id, "wrong").is_err());
+        v.login(id, &fs::read_to_string(file)?)
+    };
+    let local = login("reader", "demo")?;
+    let foreign = login("guest", "another")?;
+    let id = v.enqueue(&job())?;
+    v.0.execute_batch("INSERT INTO sessions SELECT 'other','second',device,format,conversion,next_seq FROM sessions;
+ UPDATE timeline_dates SET created=100;")?;
+    v.with_reader(&foreign, |r| {
+        assert_eq!(r.page(None, 1)?["items"], serde_json::json!([]));
+        assert!(r.recording("rec").is_err());
+        assert!(r.segment("rec", &id).is_err());
+        for preview in [true, false] {
+            assert!(r.audio("rec", 0, 2, preview).is_err())
+        }
+        Ok(())
+    })?;
+    v.with_reader(&local, |r| {
+        let first = r.page(None, 1)?;
+        let second = r.page(Some(serde_json::from_value(first["next"].clone())?), 1)?;
+        assert_eq!(first["items"][0]["recording"], "rec");
+        assert_eq!(second["items"][0]["recording"], "second");
+        assert!(second["next"].is_null());
+        assert_eq!(r.segment("rec", &id)?["id"], id);
+        assert!(r.segment("second", &id).is_err());
+        assert_eq!(r.audio("rec", 1, 3, false)?.2, [3, 4, 5, 6]);
+        assert!(r.audio("rec", 1, 5, true).is_err());
+        Ok(())
+    })?;
+    let preview = v.preview("demo", "rec")?;
+    v.delete("demo", "rec", &preview.confirmation)?;
+    assert!(
+        v.with_reader(&local, |r| r.audio("rec", 1, 3, false))
+            .is_err()
+    );
+    assert!(v.with_reader(&local, |r| r.recording("rec")).is_err());
+    v.remove_reader("reader")?;
+    assert!(v.with_reader(&local, |r| r.page(None, 1)).is_err());
+    v.0.execute("UPDATE reader_sessions SET expires=0", [])?;
+    assert!(v.with_reader(&foreign, |r| r.page(None, 1)).is_err());
+    Ok(())
+}

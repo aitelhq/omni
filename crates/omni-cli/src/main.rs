@@ -17,6 +17,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Issue a local timeline account secret to a new private file
+    AddReader {
+        id: String,
+        #[arg(long)]
+        library: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Remove a reader and all their sessions
+    RemoveReader { id: String },
+    /// Start the private timeline API on a random loopback port
+    Timeline,
     /// Queue a JSON source-range request and print its job ID
     Enqueue { manifest: PathBuf },
     /// Match an exact queued job to a local adapter manifest before leasing
@@ -181,6 +193,11 @@ async fn main() -> Result<()> {
             python,
             model,
         } => voice::embed(&home, &manifest, &python, &model)?,
+        Command::AddReader { id, library, out } => {
+            omni_server::vault(&home)?.add_reader(&id, &library, &out)?
+        }
+        Command::RemoveReader { id } => omni_server::vault(&home)?.remove_reader(&id)?,
+        Command::Timeline => omni_server::timeline::serve(home).await?,
         Command::Review { library } => omni_server::review::serve(home, library).await?,
         Command::VoiceGroups { library } => {
             println!(

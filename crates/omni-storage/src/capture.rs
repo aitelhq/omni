@@ -138,6 +138,7 @@ impl Vault {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         migrate(&tx)?;
         migrate_people(&tx)?;
+        tx.execute_batch(include_str!("../migrations/timeline.sql"))?;
         tx.commit()?;
         Ok(Self(c))
     }
@@ -340,6 +341,8 @@ pub fn snapshot(from: &Path, to: &Path, key: &Path, restore: bool) -> Result<()>
         if restore {
             migrate(&target)?;
             migrate_people(&target)?;
+            target.execute_batch(include_str!("../migrations/timeline.sql"))?;
+            target.execute("DELETE FROM readers", [])?;
             // An offline backup may predate a withdrawal. Require fresh opt-in.
             target.execute_batch(
                 "INSERT INTO consent_events(id,library,participant,scope,decision,evidence)
