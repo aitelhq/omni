@@ -757,3 +757,144 @@ fn privacy_inventory_scopes_devices_and_requires_current_withdrawal() -> Result<
     assert_eq!(after["grants"], serde_json::json!([]));
     Ok(())
 }
+
+#[test]
+fn privacy_regression_across_live_and_restored_interfaces() -> Result<()> {
+    use crate::capture::recovery::restore;
+    use integrations::{Issue, Scope};
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let key = root.join("key");
+    let (mut v, req) = voice_fixture(root)?;
+    let device = root.join("lost-device");
+    v.pair("lost", "demo", 1024, &device)?;
+    let lost = fs::read_to_string(device)?;
+    let grant = v.authorize(&lost)?;
+    v.revoke_in_library("demo", "lost")?;
+    assert!(!v.active(&grant));
+    assert!(v.authorize(&lost).is_err());
+    let profile = v.extract_voice(&req, |_, _, _| Ok(unit_vector()))?.id;
+    v.confirm_voice(
+        "demo",
+        people::review::Confirmation {
+            profiles: vec![profile.clone()],
+            name: "Synthetic".into(),
+        },
+    )?;
+    let photo = test_image(&mut v)?;
+    v.process_image("demo", |_| {
+        Ok("level\tpage_num\tx\n5\t1\t1\t1\t1\t1\t0\t0\t2\t1\t90\t서울".into())
+    })?;
+    let job_id = v.enqueue(&job())?;
+    let (_, lease) = claim(&mut v, &root.join("lease"))?;
+    assert!(v.input(&job_id, &lost).is_err());
+    assert!(v.input(&req.job, &lease).is_err());
+    v.complete(&job_id, &lease, &output())?;
+    let mut login = |library: &str| -> Result<String> {
+        let path = root.join(library);
+        v.add_reader(library, library, &path)?;
+        v.login(library, &fs::read_to_string(path)?)
+    };
+    let reader = login("demo")?;
+    let other = login("elsewhere")?;
+    v.with_reader(&other, |r| {
+        assert_eq!(r.page(None, 1)?["items"], serde_json::json!([]));
+        assert!(r.summary("rec").is_err());
+        assert!(r.segment("rec", &job_id).is_err());
+        assert!(r.image(&photo).is_err());
+        assert!(r.visuals(None, Some("서울"))?.is_empty());
+        assert!(r.active_source("rec", &job_id).is_err());
+        Ok(())
+    })?;
+    let vector = || {
+        let mut data = vec![0.; 384];
+        data[0] = 1.;
+        data
+    };
+    assert!(
+        v.retrieve(&other, "hello", |texts| {
+            assert_eq!(texts.len(), 1);
+            Ok(vec![vector()])
+        })?
+        .is_empty()
+    );
+    assert_eq!(
+        v.retrieve(&reader, "hello", |_| Ok(vec![vector(), vector()]))?
+            .len(),
+        1
+    );
+    assert_eq!(
+        v.with_reader(&reader, |r| r.summary("rec"))?.claims.len(),
+        1
+    );
+    let delegated = v.issue_integration(
+        &reader,
+        Issue {
+            library: "demo".into(),
+            scopes: vec![Scope::Source],
+            ttl: 300,
+        },
+    )?;
+    let token = delegated["token"].as_str().unwrap();
+    assert_eq!(
+        v.integration(token, Scope::Source, |r| r.active_source("rec", &job_id))?["text"],
+        "hello"
+    );
+    let late_job = v.enqueue(&Job {
+        model: "late@2".into(),
+        ..job()
+    })?;
+    let (_, late) = claim(&mut v, &root.join("late"))?;
+    let backup = root.join("before");
+    snapshot(&root.join("capture.db"), &backup, &key, false)?;
+    v.record_consent(&event("p", Decision::Withdraw))?;
+    assert!(v.review_audio("demo", &profile).is_err());
+    assert_eq!(
+        v.listening("demo", "rec")?["voice_names"],
+        serde_json::json!([])
+    );
+    // Withdrawal affects the voice profile. Full recording deletion also
+    // invalidates independently retained text, images and related derivatives.
+    let preview = v.preview("demo", "rec")?;
+    assert_eq!(preview.images, 1);
+    assert_eq!(preview.index_entries, 2);
+    v.delete("demo", "rec", &preview.confirmation)?;
+    let plan = root.join("policy");
+    v.recovery_policy(&plan, &key)?;
+    let dest = root.join("recovered");
+    restore(&backup, &dest, &key, &plan)?;
+    let mut copy = Vault::open(&dest, &key)?;
+    assert!(copy.authorize(&lost).is_err());
+    assert!(copy.with_reader(&reader, |r| r.page(None, 1)).is_err());
+    v.remove_reader("demo")?;
+    for db in [&mut v, &mut copy] {
+        assert!(db.with_reader(&reader, |r| r.page(None, 1)).is_err());
+        assert!(
+            db.integration(token, Scope::Source, |r| r.active_source("rec", &job_id))
+                .is_err()
+        );
+        assert!(db.input(&late_job, &late).is_err());
+        assert!(db.complete(&late_job, &late, &output()).is_err());
+        assert!(db.listening("demo", "rec").is_err());
+        for table in [
+            "sessions",
+            "chunks",
+            "jobs",
+            "artifacts",
+            "result_index",
+            "text_vectors",
+            "summary_spans",
+            "voice_profiles",
+            "voice_matches",
+            "voice_edits",
+            "visuals",
+            "image_text",
+            "integrations",
+        ] {
+            let n: usize =
+                db.0.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(n, 0, "remaining rows in {table}")
+        }
+    }
+    Ok(())
+}
