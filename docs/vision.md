@@ -30,9 +30,46 @@ Images follow the earlier audio or text deadline and recording deletion.
 The browser can see the entire selected surface before cropping. Avoid
 sensitive windows, embedded content and notifications.
 
-Synthetic Chromium capture checks exercised monitor rejection, interrupted
-tracks, cropping and saving. Actual OS permission dialogs, physical displays
-and platform-specific window exclusion still need verification.
+### Rehearse tab capture and photo attachment
+
+Run this opt-in drill in a graphical desktop session with Python 3.10+,
+OpenSSL 3 and the Rust toolchain. Use a private virtual environment.
+The test launches a separate Chromium profile and selects only a uniquely
+named synthetic tab. If a picker appears, cancel it. Never select a personal
+window or an entire display. To use an existing trusted test build, set
+`OMNI_TEST_CHROMIUM` to its executable instead of installing Chromium.
+
+```sh
+cargo build --locked -p omni-cli
+python -m pip install playwright "websockets>=15"
+python -m playwright install chromium
+python -m deploy.test_tab_capture
+```
+
+The [test](../deploy/test_tab_capture.py) closes a live source and separately
+uses Stop and discard. Neither may upload an image. It checks the live
+red and green source, selects only green, then explicitly attaches a
+separate blue fixture as a photo. It reads both saved images back through
+the authenticated timeline and checks every pixel. Closing a tab exercises
+the browser's end-of-track behavior.
+
+On macOS, repeat with an AppKit source and overlapping blue windows on
+every attached display. This still captures only the named test window.
+The operating system may require screen capture permission.
+
+```sh
+fixture=$(mktemp -d)
+swiftc scripts/window-fixture.swift -o "$fixture/show"
+OMNI_TEST_WINDOW="$fixture/show" python -B -m deploy.test_tab_capture
+rm "$fixture/show"
+rmdir "$fixture"
+```
+
+Set `OMNI_MANUAL_REVOKE=1` for an additional trial. When prompted, use
+the browser's **Stop sharing** control within two minutes and leave the
+source open. The drill checks for an interruption, a detached stream,
+disabled saving and zero uploads. If the browser hides its sharing
+controls, the check times out. A timeout does not establish revocation.
 
 ## Offline OCR
 
