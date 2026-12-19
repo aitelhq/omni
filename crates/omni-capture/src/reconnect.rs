@@ -33,7 +33,8 @@ fn lost_ack_reconnect_skips_committed_audio_and_keeps_the_clock_anchor() {
         let mut origin = None;
         let stream = "4".repeat(64);
         let recording = "5".repeat(64);
-        for seq in 0..3_u64 {
+        // A future cursor must never discard a packet we have not sent.
+        for (attempt, seq) in [0_u64, 1, 1, 1, 2].into_iter().enumerate() {
             let start = Instant::now();
             let tcp = loop {
                 match listener.accept() {
@@ -55,9 +56,18 @@ fn lost_ack_reconnect_skips_committed_audio_and_keeps_the_clock_anchor() {
                 offer["resume"],
                 if seq == 0 { Value::Null } else { json!(stream) }
             );
-            let ack = json!({"stream_id":stream,"contiguous":seq.checked_sub(1)});
+            let cursor = if attempt == 2 {
+                Some(2)
+            } else {
+                seq.checked_sub(1)
+            };
+            let ack = json!({"stream_id":stream,"contiguous":cursor});
             let response = json!({"ack":ack,"session":{"stream_id":stream,"recording_id":recording},"server_ms":1000+seq*90000});
             ws.send(Message::Text(response.to_string().into())).unwrap();
+            if attempt == 2 {
+                assert!(ws.read().is_err(), "expected invalid resume to disconnect");
+                continue;
+            }
             let Message::Binary(data) = ws.read().unwrap() else {
                 panic!("expected PCM")
             };
@@ -73,7 +83,8 @@ fn lost_ack_reconnect_skips_committed_audio_and_keeps_the_clock_anchor() {
             if seq == 0 {
                 continue;
             }
-            let reply = json!({"ack":{"stream_id":stream,"contiguous":seq}});
+            let committed = if attempt == 1 { 2 } else { seq };
+            let reply = json!({"ack":{"stream_id":stream,"contiguous":committed}});
             ws.send(Message::Text(reply.to_string().into())).unwrap();
         }
     });

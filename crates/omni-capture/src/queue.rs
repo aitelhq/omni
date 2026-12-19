@@ -201,3 +201,54 @@ impl Queue {
             .transpose()
     }
 }
+
+#[test]
+fn full_database_preserves_the_committed_packet_and_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cfg = Arc::new(
+        Config::open(Settings {
+            directory: dir.path().display().to_string(),
+            endpoint: "wss://127.0.0.1:1/v1/upload".into(),
+            token: "c".repeat(64),
+            ca_pem: cert.cert.pem(),
+            capacity: 1_000_000,
+        })
+        .unwrap(),
+    );
+    let mut q = Queue::open(cfg.clone()).unwrap();
+    let mut packet = Packet {
+        source: Source {
+            device: "fixture".into(),
+            rate: 24000,
+            channels: 1,
+            conversion: "none".into(),
+        },
+        id: "recording".into(),
+        wall_ms: 0,
+        elapsed_us: 0,
+        seq: 0,
+        start: 0,
+        pcm: vec![5; 960],
+    };
+    q.push(&packet).unwrap();
+    // Make SQLite reject page growth without filling the host filesystem.
+    let pages: i64 =
+        q.db.query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap();
+    q.db.execute_batch(&format!("PRAGMA max_page_count={pages}"))
+        .unwrap();
+    packet.seq = 1;
+    packet.start = 480;
+    packet.pcm = vec![6; 262144];
+    assert!(matches!(q.push(&packet), Err(CaptureError::Storage)));
+    drop(q);
+    let mut q = Queue::open(cfg).unwrap();
+    assert_eq!(q.bytes().unwrap(), 960);
+    let (row, first) = q.front().unwrap().unwrap();
+    assert_eq!((first.seq, first.pcm), (0, vec![5; 960]));
+    q.remove(row).unwrap();
+    assert!(q.front().unwrap().is_none());
+    q.push(&packet).unwrap();
+    assert_eq!(q.bytes().unwrap(), 262144);
+}

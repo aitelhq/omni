@@ -14,7 +14,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -71,6 +71,28 @@ fn file_token(path: PathBuf) -> Result<String> {
     Ok(t)
 }
 
+const INPUT_TIMEOUT: Duration = Duration::from_secs(3);
+
+// The monitor can itself be suspended. Check before submitting a callback,
+// even on platforms where Instant does not advance through system sleep.
+fn input_stalled(last: (Instant, SystemTime), now: (Instant, SystemTime)) -> bool {
+    now.0.duration_since(last.0) > INPUT_TIMEOUT
+        || now
+            .1
+            .duration_since(last.1)
+            .is_ok_and(|d| d > INPUT_TIMEOUT)
+}
+
+fn pcm16<T: SizedSample>(samples: &[T]) -> Vec<u8>
+where
+    i16: FromSample<T>,
+{
+    samples
+        .iter()
+        .flat_map(|x| i16::from_sample_(*x).to_le_bytes())
+        .collect()
+}
+
 fn stream<T: SizedSample>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -87,6 +109,7 @@ where
     let limit = seconds
         .unwrap_or(u64::MAX)
         .saturating_mul(config.sample_rate as u64);
+    let mut previous = (Instant::now(), SystemTime::now());
     Ok(device.build_input_stream(
         config,
         move |samples: &[T], _| {
@@ -97,10 +120,13 @@ where
             if fail.load(SeqCst) || samples.is_empty() {
                 return;
             }
-            let pcm = samples
-                .iter()
-                .flat_map(|x| i16::from_sample_(*x).to_le_bytes())
-                .collect();
+            let now = (Instant::now(), SystemTime::now());
+            if input_stalled(previous, now) {
+                fail.store(true, SeqCst);
+                return;
+            }
+            previous = now;
+            let pcm = pcm16(samples);
             if client.push(pcm).is_err() {
                 fail.store(true, SeqCst)
             } else {
@@ -246,10 +272,7 @@ fn main() -> Result<()> {
                 last = count;
             }
             let s = client.status();
-            if fail.load(SeqCst)
-                || s.failure.is_some()
-                || progress.elapsed() > Duration::from_secs(3)
-            {
+            if fail.load(SeqCst) || s.failure.is_some() || progress.elapsed() > INPUT_TIMEOUT {
                 eprintln!("Interrupted. Restart explicitly after checking device and queue.");
                 interrupted = true;
                 running = false;
@@ -334,4 +357,31 @@ fn main() -> Result<()> {
         return Err("capture interrupted or no samples".into());
     }
     Ok(())
+}
+
+#[test]
+fn reject_late_input_even_if_the_watchdog_was_suspended() {
+    let t = Instant::now();
+    let w = SystemTime::now();
+    let gap = Duration::from_millis(3400);
+    assert!(!input_stalled(
+        (t, w),
+        (t + INPUT_TIMEOUT, w + INPUT_TIMEOUT)
+    ));
+    assert!(input_stalled((t, w), (t, w + gap)));
+    assert!(input_stalled((t, w), (t + gap, w)));
+    assert!(!input_stalled((t, w), (t, w - gap)));
+}
+
+#[test]
+fn desktop_backends_preserve_interleaving_and_pcm_endianness() {
+    // Two stereo frames. Left and right intentionally have opposite signs.
+    let bytes = [0, 128, 0, 64, 0, 192, 0, 0];
+    assert_eq!(pcm16(&[-1.0_f32, 0.5, -0.5, 0.0]), bytes);
+    assert_eq!(pcm16(&[-1.0_f64, 0.5, -0.5, 0.0]), bytes);
+    assert_eq!(pcm16(&[i16::MIN, 16384, -16384, 0]), bytes);
+    assert_eq!(pcm16(&[0_u16, 49152, 16384, 32768]), bytes);
+    assert_eq!(pcm16(&[i32::MIN, 1 << 30, -(1 << 30), 0]), bytes);
+    assert_eq!(pcm16(&[i8::MIN, 64, -64, 0]), bytes);
+    assert_eq!(pcm16(&[0_u8, 192, 64, 128]), bytes);
 }
