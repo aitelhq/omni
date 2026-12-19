@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix="omni-fixture-") as wd:
                         if ios
                         else private("cat", "files/receipt", stderr=sp.DEVNULL)
                     )
-                    pattern = "offline" if phase == "offline" else "[0-9a-f]{64}"
+                    pattern = phase if phase != "replay" else "[0-9a-f]{64}"
                     if re.fullmatch(pattern, rec):
                         return rec
                 except (FileNotFoundError, sp.CalledProcessError):
@@ -151,6 +151,56 @@ with tempfile.TemporaryDirectory(prefix="omni-fixture-") as wd:
 
         # A valid, unrelated trust anchor must leave every packet queued.
         launch("offline")
+        # Cold-start with valid trust while the actual TLS listener is down.
+        # Preserve the endpoint because it also binds the encrypted queue.
+        host = (home / "address").read_text().strip()
+        proc.kill()
+        proc.wait(timeout=10)
+        launch("stranded")
+        if ios:
+            sim("terminate", bundle)
+        else:
+            adb("shell", "input", "keyevent", "KEYCODE_HOME")
+            if os.environ.get("OMNI_AVD_REVOCATION") == "1":
+                # Only on a disposable, audio-disabled AVD. The debug activity
+                # has no microphone service and the uploader is still offline.
+                permission = "android.permission.RECORD_AUDIO"
+                adb("shell", "pm", "grant", bundle, permission)
+                try:
+                    if permission + ": granted=true" not in adb("shell", "dumpsys", "package", bundle):
+                        raise RuntimeError("No permission to withdraw")
+                    adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
+                    for _ in range(30):
+                        if "mWakefulness=Asleep" in adb("shell", "dumpsys", "power"):
+                            break
+                        time.sleep(0.2)
+                    else:
+                        raise RuntimeError("Emulator did not sleep")
+                finally:
+                    adb("shell", "pm", "revoke", bundle, permission)
+                    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+                    adb("shell", "wm", "dismiss-keyguard")
+                if permission + ": granted=false" not in adb("shell", "dumpsys", "package", bundle):
+                    raise RuntimeError("Microphone permission retained")
+                print("PASS sleeping emulator, permission revoked with backlog")
+            adb("shell", "am", "force-stop", bundle)
+            if sp.run(["adb", "-s", device, "shell", "pidof", bundle],
+                      timeout=10, stdout=sp.DEVNULL).returncode != 1:
+                raise RuntimeError("App still running")
+        config_path = home / "config.json"
+        config = json.loads(config_path.read_text())
+        config["listen"] = host
+        config_path.write_text(json.dumps(config))
+        (home / "address").unlink(missing_ok=True)
+        proc = sp.Popen([server, "server"], env=env)
+        for _ in range(100):
+            if (home / "address").exists():
+                break
+            if proc.poll() is not None:
+                raise RuntimeError("Listener restart failed")
+            time.sleep(0.05)
+        if (home / "address").read_text().strip() != host:
+            raise RuntimeError("Listener changed address")
         rec = launch("replay")
         binary = Path("target/debug/examples/fixture")
         reference = run(binary, url, r / "rust", r / "token", r / "cert.pem")
@@ -225,7 +275,7 @@ with tempfile.TemporaryDirectory(prefix="omni-fixture-") as wd:
                 raise RuntimeError("FLAC range mismatch")
         print(
             platform,
-            "PASS untrusted TLS, cold restart, 12 acknowledgements, exact PCM and FLAC ranges vs Rust",
+            "PASS untrusted TLS, offline relaunch, forced stop, server restart, 12 acknowledgements, exact PCM and FLAC ranges vs Rust",
         )
     finally:
         proc.terminate()

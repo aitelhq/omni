@@ -82,7 +82,9 @@ fn connect(q: &Queue, p: &Packet) -> Internal<Link> {
     let recording = reply["session"]["recording_id"]
         .as_str()
         .ok_or("recording")?;
-    if ack.stream_id != stream {
+    // This client has at most one unconfirmed packet. On resume only
+    // that packet could have committed before its response was lost.
+    if ack.stream_id != stream || ack.contiguous.is_some_and(|n| old.is_none() || n > p.seq) {
         return Err("invalid ack".into());
     }
     let binding = if let Some(b) = old {
@@ -136,7 +138,7 @@ fn transfer(q: &Queue, link: &mut Option<Link>, p: &Packet) -> Internal<String> 
         }
         l.ws.send(Message::Binary(wire(p, &l.binding)?.into()))?;
         l.ack = serde_json::from_value(read(&mut l.ws)?["ack"].clone())?;
-        if l.ack.stream_id != l.binding.stream || l.ack.contiguous.is_none_or(|seq| seq < p.seq) {
+        if l.ack.stream_id != l.binding.stream || l.ack.contiguous != Some(p.seq) {
             return Err("uncommitted".into());
         }
     }

@@ -32,6 +32,9 @@ def verify(folder, public):
         raise ValueError("wrong target")
     if hashlib.sha256(archive.read_bytes()).hexdigest() != data["sha256"]:
         raise ValueError("bundle digest mismatch")
+    expected = f"{data['sha256']}  {archive.name}\n"
+    if (folder / "SHA256SUMS").read_text(encoding="ascii") != expected:
+        raise ValueError("checksum list differs from signed manifest")
     return archive
 
 

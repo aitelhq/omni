@@ -11,6 +11,7 @@ import signal
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -38,7 +39,7 @@ def service(env, name):
             check(proc.returncode == 0, name + " failed")
 
 
-def drill(root):
+def drill(root, stall=False):
     key, token, cert, tls = (root / n for n in ("vault", "token", "cert", "tls"))
     home = root / "initial"
     env = {"PATH": os.environ["PATH"], "HOME": str(root),
@@ -84,15 +85,95 @@ def drill(root):
     configure()
     cli("keygen", key)
     cli("pair", "desk", "--library", "demo", "--token-file", token)
+    # Only the disposable server is interrupted. A stall preserves the TCP
+    # connection but withholds replies beyond the client's read timeout.
+    args = ["target/debug/examples/fixture", f"wss://{host}/v1/upload",
+            root / "queue", token, cert, "--interrupt"]
+    with subprocess.Popen(["target/debug/omni", "server"], env=env) as first:
+        try:
+            check(upload_status() == 101, "initial device rejected")
+            with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  env=env, text=True) as client:
+                def checkpoint(expected):
+                    check(select.select([client.stdout], [], [], 15)[0], "checkpoint timeout")
+                    check(client.stdout.readline().strip() == expected, "unexpected queue state")
+
+                try:
+                    checkpoint("3 0 false")
+                    if stall:
+                        first.send_signal(signal.SIGSTOP)
+                    else:
+                        first.kill()
+                        first.wait(timeout=10)
+                    client.stdin.write("continue\n")
+                    client.stdin.flush()
+                    checkpoint("3 4800 true")
+
+                    def finish():
+                        check(upload_status() == 101, "server did not recover")
+                        output, _ = client.communicate("continue\n", timeout=20)
+                        check(client.returncode == 0, "interrupted upload failed")
+                        return output
+
+                    if stall:
+                        first.send_signal(signal.SIGCONT)
+                        report = finish()
+                    else:
+                        with service(env, "server"):
+                            report = finish()
+                finally:
+                    if client.poll() is None:
+                        client.kill()
+        finally:
+            if first.poll() is None:
+                first.kill()
+    match = re.fullmatch(r"acknowledged=12 pending=0 recording=([0-9a-f]{64})", report.strip())
+    check(match, "incomplete upload")
+    rec = match.group(1)
+    print("PASS", "response timeout" if stall else "server crash",
+          "five packets buffered, 12 acknowledged, zero pending")
+    if stall:
+        report = json.loads(cli("preview", "--library", "demo", rec))
+        check((report["chunks"], report["pcm_bytes"]) == (12, 11520), "wrong replay range")
+        return
+
+    # Terminate the first checksum process after it reads its scoped range
+    # but before it submits a result. Only a new lease may finish the job.
     with service(env, "server"):
-        check(upload_status() == 101, "initial device rejected")
-        report = subprocess.check_output([
-            "target/debug/examples/fixture", f"wss://{host}/v1/upload",
-            root / "queue", token, cert], text=True, timeout=30, env=env)
-        match = re.fullmatch(r"acknowledged=12 pending=0 recording=(\S+)", report.strip())
-        check(match, "incomplete upload")
-        rec = match.group(1)
-    print("12 acknowledged, zero pending")
+        check(upload_status() == 101, "worker listener unavailable")
+        spec = dict(library="demo", recording=rec, start=479, end=961,
+                    operation="checksum", model="fixture-v1", config_digest="0" * 64)
+        (root / "job").write_text(json.dumps(spec))
+        cli("enqueue", root / "job")
+
+        def lease(name, ttl):
+            return cli("lease", "--library", "demo", "--operation", "checksum",
+                       "--ttl", str(ttl), "--out", root / name)
+
+        job = lease("old", 4)
+        task = """import json, ssl, sys, time
+from deploy.worker import checksum
+checksum(sys.argv[1], ssl.create_default_context(cafile=sys.argv[2]),
+         json.loads(sys.stdin.readline()), False)
+print("read", flush=True)
+time.sleep(30)
+"""
+        with subprocess.Popen([sys.executable, "-B", "-c", task, host, cert],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+            try:
+                child.stdin.write(json.dumps(json.loads((root / "old").read_text())) + "\n")
+                child.stdin.flush()
+                check(select.select([child.stdout], [], [], 10)[0], "worker stalled")
+                check(child.stdout.readline().strip() == "read", "worker failed")
+            finally:
+                child.kill()
+        time.sleep(4.1)
+        check(lease("new", 60) == job, "wrong job reclaimed")
+        worker = [sys.executable, "-B", "deploy/worker.py", "--host", host, "--ca", cert]
+        subprocess.run([*worker, "--expect-denied"], input=(root / "old").read_bytes(),
+                       check=True, timeout=15)
+        subprocess.run(worker, input=(root / "new").read_bytes(), check=True, timeout=15)
+    print("PASS worker termination, expired grant denied and job reclaimed")
 
     def playback(reader, restored=False):
         cli("add-reader", reader, "--library", "demo", "--out", root / reader)
@@ -147,3 +228,5 @@ if __name__ == "__main__":
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as folder:
         drill(Path(folder).resolve())
+    with tempfile.TemporaryDirectory() as folder:
+        drill(Path(folder).resolve(), stall=True)

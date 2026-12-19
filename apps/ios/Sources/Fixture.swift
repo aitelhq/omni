@@ -49,6 +49,19 @@ func syntheticUpload() -> Bool {
             }
             fatalError("Expected encrypted backlog")
         }
+        if config["phase"] == "stranded" {
+            for _ in 0..<200 {
+                let s = client.status()
+                if s.offline && s.pendingBytes == 11520 && s.acknowledged == 0 && !s.active && s.lostUs == 0 {
+                    try "stranded".write(to: receipt, atomically: true, encoding: .utf8)
+                    // The harness terminates this process with a live backlog.
+                    try await Task.sleep(for: .seconds(60))
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            fatalError("Expected an offline queue after relaunch")
+        }
         for _ in 0..<200 {
             let status = client.status()
             if status.acknowledged == 12 && status.pendingBytes == 0 && !status.active {

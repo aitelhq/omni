@@ -298,6 +298,8 @@ fn offline_restart_keeps_only_unacknowledged_data_and_reports_overflow() {
     client
         .resume(Source {
             device: "B".into(),
+            rate: 48000,
+            channels: 2,
             ..source
         })
         .unwrap();
@@ -305,7 +307,7 @@ fn offline_restart_keeps_only_unacknowledged_data_and_reports_overflow() {
     client.push(vec![44; 960]).unwrap();
     client.shutdown();
     let s = client.status();
-    assert_eq!((s.lost_us, s.pending_bytes), (20000, 1920));
+    assert_eq!((s.lost_us, s.pending_bytes), (5000, 1920));
     assert!(matches!(s.failure, Some(CaptureError::Overflow)));
     drop(client);
     let mut config = None;
@@ -328,6 +330,8 @@ fn offline_restart_keeps_only_unacknowledged_data_and_reports_overflow() {
     let db = Queue::open(Arc::new(Config::open(settings("a")).unwrap())).unwrap();
     let (row, next) = db.front().unwrap().unwrap();
     assert_ne!(first.id, next.id);
+    assert_eq!((first.source.rate, first.source.channels), (24000, 1));
+    assert_eq!((next.source.rate, next.source.channels), (48000, 2));
     assert_eq!((next.start, next.seq, next.pcm), (0, 0, vec![43; 960]));
     db.remove(row).unwrap();
     assert_eq!(db.bytes().unwrap(), 0);
