@@ -202,6 +202,19 @@ private fun syntheticUpload(ctx: Context) {
             }
             error("Expected encrypted backlog")
         }
+        if (config.getString("phase") == "stranded") {
+            repeat(200) {
+                val s = client.status()
+                if (s.offline && s.pendingBytes == 11520uL && s.acknowledged == 0uL && !s.active && s.lostUs == 0uL) {
+                    java.io.File(dir, "receipt").writeText("stranded")
+                    // Wait for the harness to force-stop the app before shutdown.
+                    Thread.sleep(60000)
+                    return
+                }
+                Thread.sleep(50)
+            }
+            error("Expected an offline queue after relaunch")
+        }
         for (i in 0..200) {
             val status = client.status()
             if (status.acknowledged == 12uL && status.pendingBytes == 0uL && !status.active) {

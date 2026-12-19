@@ -11,7 +11,7 @@ export OMNI_HOME=$HOME/state OMNI_KEY_FILE=$HOME/key
 start_audio() {
     pulseaudio -n --daemonize --exit-idle-time=-1 --log-target="file:$HOME/pulse.log" \
         -L module-native-protocol-unix \
-        -L 'module-null-sink sink_name=virtual rate=48000 channels=2' || { cat pulse.log; exit 1; }
+        -L "module-null-sink sink_name=${1:-virtual} rate=48000 channels=2" || { cat pulse.log; exit 1; }
 }
 start_audio
 echo 'pcm.!default { type pulse device "virtual.monitor" hint.description "Virtual test input" }' >.asoundrc
@@ -27,6 +27,28 @@ record() {
     timeout -k 2 18 omni-capture record --endpoint wss://127.0.0.1:8787/v1/upload \
         --ca "$HOME/leaf.pem" --directory "$HOME/queue" --token-file "$HOME/device" "$@"
 }
+# Only this disposable PulseAudio socket is affected. A denied source
+# must not start capturing from a fallback input or retry silently.
+socket="$XDG_RUNTIME_DIR/pulse/native"
+test -S "$socket"
+chmod 000 "$socket"
+code=0
+record --seconds 2 </dev/null >denied 2>&1 || code=$?
+chmod 600 "$socket"
+cat denied
+test "$code" = 1
+! grep -Eq 'frames=[1-9]|acknowledged=[1-9]' denied || exit 1
+echo 'PASS denied audio socket'
+
+# Force a queue smaller than one callback. A failure must be visible
+# and include the lost duration even though no packet reached the server.
+code=0
+record --seconds 5 --capacity 1 </dev/null >full 2>&1 || code=$?
+cat full
+test "$code" = 1
+grep -q 'Interrupted' full
+grep -Eq 'acknowledged=0 pending=0 lost_us=[1-9]' full
+
 { sleep 3; echo pause; sleep .6; echo resume; sleep 3; echo stop; } | record 2>&1 | tee receipt
 grep -q 'PAUSED' receipt
 # Require nonzero progress in both runs, even if PulseAudio starts late.
@@ -56,6 +78,7 @@ grep -Eq 'acknowledged=[1-9][0-9]* pending=0 lost_us=0' interrupted
 
 # Only a new, explicit recording request may take input again.
 sleep 1
-start_audio
+start_audio replacement
+sed -i 's/virtual.monitor/replacement.monitor/' .asoundrc
 { sleep 3; echo stop; } | record 2>&1 | tee restarted
 grep -Eq 'acknowledged=[1-9][0-9]* pending=0 lost_us=0' restarted
