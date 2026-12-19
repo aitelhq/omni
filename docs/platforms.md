@@ -3,6 +3,7 @@
 Use the [operator runbook](operations.md) to reproduce the server drill.
 This snapshot covers [8ac8beb](https://github.com/aitelhq/omni/commit/8ac8beb63e1c521c2eda9eb7a8169ddb3ac92348).
 See the [18 December verification pass](verification-2026-12-18.md) for additional device, simulator and screen checks.
+See the [20 December fault tests](verification-2026-12-20.md) for interruption, mobile replay and package integrity results.
 A build verifies compilation. A fixture exercises a data path. Only the macOS
 row includes a physical microphone. No row establishes uninterrupted recording,
 production capacity or a published installer.
