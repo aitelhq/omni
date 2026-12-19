@@ -1,4 +1,4 @@
-# Capture verification · 18 December 2026
+# Capture verification · 18–19 December 2026
 
 The [source baseline](https://github.com/aitelhq/omni/commit/d5aca2c1aff4b168f0aae484f514e4e5ba145b48)
 was built without an inference worker in the recording path. See
@@ -109,10 +109,34 @@ and worker isolation. They do not publish images.
 ## Paced storage trial for issue 48
 
 The [synthetic day](../crates/omni-storage/tests/reliability.rs) started at
-08:19:33 UTC on 18 December. The result is pending. The test schedules
-one 30-second 8 kHz mono PCM packet every 30 seconds. Every hour it delays
-delivery, tests a full spool, reopens the vault and queue and retries a
-commit after a simulated lost acknowledgement. It runs on AC power on the
-same Mac. It does not use a microphone, socket or worker. Reported commit
-latency excludes network time. This trial cannot measure battery endurance
-or certify continuous capture on any device.
+08:19:33 UTC on 18 December and passed on 19 December after 86,400.696
+seconds on macOS ARM64. The test used one 30-second 8 kHz mono PCM16
+packet every 30 seconds. Every hour it delayed delivery, tested a full
+spool, reopened the encrypted queue and vault and repeated a commit
+after a simulated lost acknowledgement.
+
+| Measurement | Result |
+| --- | ---: |
+| Committed packets | 2,880 |
+| Contiguous frame range | [0, 691200000) |
+| PCM bytes | 1,382,400,000 |
+| Retried acknowledgements | 24 |
+| Peak / final pending packets | 4 / 0 |
+| Missing frames / duplicate ranges | 0 / 0 |
+| Local commit p95 | 20.206 ms |
+| Maximum resident set reported by macOS time | 18,333,696 bytes |
+
+The host used both AC and battery power. Across 1,434 samples roughly
+one minute apart, charge ranged from 36% to 100% and 149 samples showed
+battery power. Other applications shared the host, so these readings
+cannot isolate the test's energy cost. The temporary data directory was
+empty after exit. This trial covers storage and replay. Live microphones,
+transport latency, actual network loss and worker restarts require
+separate measurements.
+
+To repeat the paced run, allow more than 1.38 GB for audio and database
+overhead and keep the host awake.
+
+```sh
+OMNI_PACED_DAY=1 cargo test --locked -p omni-storage --test reliability -- --ignored --nocapture --exact synthetic_day
+```
