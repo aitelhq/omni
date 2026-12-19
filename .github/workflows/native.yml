@@ -26,6 +26,7 @@ jobs:
         # Use the runner default so Windows finds native Perl before Git Bash Perl.
         run: |
           openssl version
+          python -m unittest deploy.test_bundle
           rustup toolchain install stable --profile minimal
           cargo fetch --locked
           openssl genpkey -algorithm Ed25519 -out rehearsal.pem
