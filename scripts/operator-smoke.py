@@ -39,7 +39,7 @@ def service(env, name):
             check(proc.returncode == 0, name + " failed")
 
 
-def drill(root):
+def drill(root, stall=False):
     key, token, cert, tls = (root / n for n in ("vault", "token", "cert", "tls"))
     home = root / "initial"
     env = {"PATH": os.environ["PATH"], "HOME": str(root),
@@ -85,8 +85,8 @@ def drill(root):
     configure()
     cli("keygen", key)
     cli("pair", "desk", "--library", "demo", "--token-file", token)
-    # Kill only our disposable loopback server. Keep the same client and
-    # queue alive across the broken TLS session and the replacement server.
+    # Only the disposable server is interrupted. A stall preserves the TCP
+    # connection but withholds replies beyond the client's read timeout.
     args = ["target/debug/examples/fixture", f"wss://{host}/v1/upload",
             root / "queue", token, cert, "--interrupt"]
     with subprocess.Popen(["target/debug/omni", "server"], env=env) as first:
@@ -100,15 +100,27 @@ def drill(root):
 
                 try:
                     checkpoint("3 0 false")
-                    first.kill()
-                    first.wait(timeout=10)
+                    if stall:
+                        first.send_signal(signal.SIGSTOP)
+                    else:
+                        first.kill()
+                        first.wait(timeout=10)
                     client.stdin.write("continue\n")
                     client.stdin.flush()
                     checkpoint("3 4800 true")
-                    with service(env, "server"):
+
+                    def finish():
                         check(upload_status() == 101, "server did not recover")
-                        report, _ = client.communicate("continue\n", timeout=20)
+                        output, _ = client.communicate("continue\n", timeout=20)
                         check(client.returncode == 0, "interrupted upload failed")
+                        return output
+
+                    if stall:
+                        first.send_signal(signal.SIGCONT)
+                        report = finish()
+                    else:
+                        with service(env, "server"):
+                            report = finish()
                 finally:
                     if client.poll() is None:
                         client.kill()
@@ -118,7 +130,12 @@ def drill(root):
     match = re.fullmatch(r"acknowledged=12 pending=0 recording=([0-9a-f]{64})", report.strip())
     check(match, "incomplete upload")
     rec = match.group(1)
-    print("PASS server crash, five packets buffered, 12 acknowledged, zero pending")
+    print("PASS", "response timeout" if stall else "server crash",
+          "five packets buffered, 12 acknowledged, zero pending")
+    if stall:
+        report = json.loads(cli("preview", "--library", "demo", rec))
+        check((report["chunks"], report["pcm_bytes"]) == (12, 11520), "wrong replay range")
+        return
 
     # Terminate the first checksum process after it reads its scoped range
     # but before it submits a result. Only a new lease may finish the job.
@@ -211,3 +228,5 @@ if __name__ == "__main__":
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as folder:
         drill(Path(folder).resolve())
+    with tempfile.TemporaryDirectory() as folder:
+        drill(Path(folder).resolve(), stall=True)
